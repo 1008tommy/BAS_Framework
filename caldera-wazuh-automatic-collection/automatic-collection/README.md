@@ -10,11 +10,17 @@ collector over SSH, nothing installed on the server) and launches only the lab s
 1. Python 3.11+ (Wazuh's `+0800` offsets and 7-digit fractions need 3.11).
 2. `python -m pip install -r requirements.txt`
 3. Copy `config.example.json` to `config.json` and set your lab values, including the Wazuh SSH
-   username in `wazuh_user`. `config.json` is gitignored.
+   username in `wazuh_user`. Set `caldera_red_api_key` and `s1_api_token` there if you want
+   unattended API authentication. Set `wazuh_password` if the Ubuntu SSH and sudo passwords
+   are the same; `wazuh_sudo_password` can override sudo separately. `config.json` is
+   gitignored and contains plaintext credentials when these fields are filled; keep it private.
 4. Trust the Wazuh SSH host key once: `ssh <wazuh_user>@<Wazuh server IP>`, verifying the fingerprint on the
    VM with `sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`, then exit.
 
-The Caldera API key and the SSH/sudo passwords are entered at hidden prompts, never stored.
+If the API key fields are blank, their values are entered at hidden prompts. Environment variables
+`BAS_CALDERA_KEY` and `BAS_S1_API_TOKEN` take precedence over `config.json`. Wazuh passwords
+use `BAS_SSH_PASSWORD` / `BAS_SUDO_PASSWORD` first, then the local config fields, then hidden
+prompts. Passwords are not saved to run evidence.
 
 If a rotated Wazuh archive contains a malformed JSON line, the collector now retains other
 valid records and marks archive collection `partial`, including the file and line of the error.
@@ -51,6 +57,26 @@ Prerequisites in the lab: Caldera running in tmux, the scenario bundle installed
 - **One scenario from the CLI:** `python run_scenario.py scenarios/discovery.json --collect`
 - **Score an operation that already ran:** `python collect_operation.py --list`, then
   `python collect_operation.py --operation <id>`
+- **Collect Wazuh and SentinelOne together for a finished operation:**
+
+  ```powershell
+  python .\collect_controls.py --operation <operation-UUID>
+  ```
+
+  The command discovers operation hosts, checks Wazuh SSH and S1 HTTPS separately, and collects
+  each reachable manager. If both are available, S1 evidence is saved in the same Wazuh run folder
+  using its exact saved time window. If Wazuh is off, S1 gets an independent run folder derived
+  from CALDERA. A manager that responds but fails authentication or collection is marked `failed`,
+  not skipped. For a multi-host operation use `--host SCRANTON` to limit collection. The command
+  writes `runs/*-collection-summary.json` with each host's status, folder path, and S1 evidence
+  scope; a failed
+  collection or two unavailable managers produce a nonzero exit code. A reachability check only
+  checks the manager's network port, so inspect the saved collection status too.
+  When both collectors succeed, `results/results.csv` contains the original Wazuh columns plus
+  S1 assessment, evidence IDs, threat-story coverage, and agent observation for each CALDERA
+  link ID. Rerunning S1 collection refreshes its columns in that CSV in place.
+  If S1 is unreachable during a combined run, its CSV assessment is `not_collected`.
+  An S1-only run keeps its separate `s1-ability-correlation.csv`.
 - **Collect SentinelOne without Wazuh:**
 
   ```powershell
@@ -81,7 +107,8 @@ Prerequisites in the lab: Caldera running in tmux, the scenario bundle installed
   at the hidden prompt. The script uses `https://s1.apt29.test` by default; use
   `--url https://<your-management-host>` for a different lab. The Windows PC running
   the script must resolve that hostname and trust the management certificate.
-  It saves `s1-threats.json`, `s1-threat-events.json`, and `s1-explore-events.json`
+  It saves `s1-threats.json`, `s1-threat-events.json`, `s1-explore-events.json`,
+  and `s1-agent-status.json`
   beside the run's Wazuh files. The first file contains only threats first
   created on that Windows host during the run's saved time window. The second
   contains timestamped threat events. The third contains in-window Explore
@@ -90,15 +117,29 @@ Prerequisites in the lab: Caldera running in tmux, the scenario bundle installed
   after a VM restore without producing a new threat record, so a zero threat
   count is not proof that S1 saw no activity. An event associated with an old
   threat still needs its process and command details checked before attributing
-  it to a specific ability. Explore process visibility is separate from a new
+  it to a specific ability. `s1-explore-events.json` now records `coverage_status`:
+  `no_known_threat_stories` means the threat-scoped Explore API had no host story to query,
+  so zero events are **not** a complete endpoint telemetry search. `s1-agent-status.json`
+  records the agent's current inventory state (`isActive`, `infected`, and `lastActiveDate`)
+  at collection time; it cannot prove the agent was healthy during each ability.
+  A failed agent inventory request is recorded in that file without discarding the threat
+  export. Older run folders will not have this snapshot unless S1 is queried again.
+  Explore process visibility is separate from a new
   threat alert. The correlation files first match a CALDERA step to Explore
   events using the host, UTC execution interval, and a distinctive
   command/artifact or PID. A matched process creation then anchors its child
   processes and their events, including indicators. A file event alone never
   anchors the whole Sandcat process tree. Network URL, DNS, destination, task,
   and registry fields can help match distinctive ability artifacts. The JSON
-  gives event IDs, source indices, timestamps, and match reasons; the CSV lists
-  specific indicator event IDs and descendant event counts. A linked, specific behavioral indicator is
+  gives event IDs, source indices, timestamps, and match reasons. For matched
+  process creation events it also records `caldera_command_comparison` with
+  PID agreement, command similarity, and distinctive term overlap. The CSV
+  lists `command_evidence_status`, matching process event IDs, specific
+  indicator event IDs, and descendant event counts. These command fields are
+  also included in the combined `results/results.csv` with an `s1_` prefix.
+  Raw CALDERA commands are not copied into correlation outputs. A command
+  match confirms that S1 observed the ability's process; it is not by itself
+  an S1 alert or a technique-specific detection. A linked, specific behavioral indicator is
   `s1_specific_indicator_observed`. Common Remote Memory Allocation/Free
   events are `s1_generic_indicator_only`; they are not counted as a distinct
   detection. Process visibility without an indicator is `s1_process_observed`.
@@ -110,9 +151,12 @@ Prerequisites in the lab: Caldera running in tmux, the scenario bundle installed
   To rebuild correlation from saved files without contacting CALDERA or S1:
 
   ```powershell
-  $run = Get-ChildItem .\runs -Directory | Where-Object Name -Like 's1-*' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+  $run = Get-ChildItem .\runs -Directory | Where-Object { Test-Path (Join-Path $_.FullName 's1-explore-events.json') } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
   python .\correlate_s1.py --run $run.FullName
   ```
+  If a saved run already has both Wazuh and S1 evidence, `python .\merge_results.py --run
+  "<exact-run-folder>"` updates only `results/results.csv` from the saved correlation files;
+  it does not rerun CALDERA or query either manager.
   The first rebuild preserves the previous correlation as
   `s1-ability-correlation.before-process-tree.json` and `.csv` in the run
   folder. Rebuilding does not rerun the operation or query S1. It can improve

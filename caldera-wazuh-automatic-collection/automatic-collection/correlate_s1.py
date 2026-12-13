@@ -10,6 +10,7 @@ import json
 import re
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
+from difflib import SequenceMatcher
 from pathlib import Path
 
 
@@ -23,6 +24,7 @@ GENERIC_WORDS = {
     "erroractionpreference", "start-process", "write-output", "test-path",
 }
 GENERIC_INDICATORS = {"remote memory allocation", "remote memory free"}
+INDIRECT_LINEAGE_GRACE_SECONDS = 10
 
 
 def timestamp(value):
@@ -51,6 +53,40 @@ def words(value):
 def files(value):
     return {f.casefold() for f in FILE_RE.findall(scrub_passwords(value))
             if f.casefold() not in GENERIC_FILES}
+
+
+def normalized_command(value):
+    return re.sub(r"\s+", " ", scrub_passwords(value)).strip().casefold()
+
+
+def command_correspondence(step, event, basis):
+    """Corroborate an assigned process with its CALDERA command, without exporting it."""
+    command = step["_command"]
+    observed = event.get("processCmd")
+    if not process_creation(event) or not command or not isinstance(observed, str) or not observed.strip():
+        return None
+    expected_text, observed_text = normalized_command(command), normalized_command(observed)
+    if not expected_text or not observed_text:
+        return None
+    similarity = SequenceMatcher(None, expected_text, observed_text).ratio()
+    expected_terms, observed_terms = step["_words"], words(observed)
+    shared_terms = len(expected_terms & observed_terms)
+    term_coverage = (shared_terms / min(len(expected_terms), len(observed_terms))
+                     if expected_terms and observed_terms else 0.0)
+    same_pid = bool(step["pid"] and str(event.get("pid") or "") == step["pid"])
+    # Long S1 command lines can be truncated. In that case, shared distinctive
+    # terms plus the same executor PID provide stronger evidence than a full
+    # string-similarity score alone.
+    matched = ((same_pid and (similarity >= 0.75 or
+                              (shared_terms >= 3 and term_coverage >= 0.6) or
+                              (len(expected_text) >= 8 and expected_text in observed_text))) or
+               (basis in {"command_terms", "distinctive_file"} and
+                similarity >= 0.85 and shared_terms >= 3))
+    return {"matched": matched, "pid_matches": same_pid,
+            "similarity": round(similarity, 3), "shared_terms": shared_terms,
+            "term_coverage": round(term_coverage, 3),
+            "caldera_command_length": len(expected_text),
+            "s1_command_length": len(observed_text)}
 
 
 def short_host(value):
@@ -87,6 +123,7 @@ def steps_for_host(report, links, host):
                 "pid": str(step.get("pid") or ""),
                 "_start": start,
                 "_end": end,
+                "_command": command,
                 "_files": files(command),
                 "_words": words(command),
             })
@@ -144,6 +181,7 @@ def correlate(report, links, explore):
     file_counts = Counter(f for step in steps for f in step["_files"])
     coverage_ok = explore.get("collection_status") == "success" and explore.get("window_finalized") is not False
     before, after = timedelta(seconds=30), timedelta(seconds=90)
+    lineage_after = timedelta(seconds=INDIRECT_LINEAGE_GRACE_SECONDS)
     assigned = defaultdict(list)
     ambiguous = defaultdict(list)
     normalized = []
@@ -239,7 +277,10 @@ def correlate(report, links, explore):
         for child, created in children.get(key, []):
             if child in root_claims and root_claims[child] != {owner}:
                 continue
-            if steps[owner]["_start"] - before <= created <= steps[owner]["_end"] + after:
+            # An agent's process tree can outlive the ability that started it.
+            # A long indirect claim can absorb the next operation on the same
+            # host. Keep the 90-second tail only for direct PID/command matches.
+            if steps[owner]["_start"] - before <= created <= steps[owner]["_end"] + lineage_after:
                 queue.append((child, owner, depth + 1))
     key_owner = {key: next(iter(owners)) for key, owners in claims.items() if len(owners) == 1}
 
@@ -254,7 +295,7 @@ def correlate(report, links, explore):
             continue
         owner = next(iter(owners))
         event_time = timestamp(entry["event_time_utc"])
-        if not steps[owner]["_start"] - before <= event_time <= steps[owner]["_end"] + after:
+        if not steps[owner]["_start"] - before <= event_time <= steps[owner]["_end"] + lineage_after:
             continue
         if process_owner is not None:
             basis = ("descendant_process" if depths.get((entry["process_key"], owner), 0) > 0
@@ -272,10 +313,18 @@ def correlate(report, links, explore):
     rows = []
     for i, step in enumerate(steps):
         evidence = []
+        command_evidence = []
         for entry, basis in sorted(assigned[i], key=lambda x: (x[0]["event_time_utc"], x[0]["source_event_index"])):
             record = {k: v for k, v in entry.items()
                       if k not in ("process_key", "parent_process_key", "is_process_creation")}
             record["match_basis"] = basis
+            source = explore["events"][entry["source_event_index"]]
+            source_event = source.get("event") if isinstance(source.get("event"), dict) else source
+            comparison = command_correspondence(step, source_event, basis)
+            if comparison is not None:
+                record["caldera_command_comparison"] = comparison
+                if comparison["matched"]:
+                    command_evidence.append({"event_id": entry["event_id"], **comparison})
             evidence.append(record)
         indicators = sorted({e["indicator"] for e in evidence if e["indicator"]})
         specific = [name for name in indicators if name.casefold() not in GENERIC_INDICATORS]
@@ -294,6 +343,9 @@ def correlate(report, links, explore):
             assessment = "not_assessable"
         else:
             assessment = "no_matched_explore_evidence"
+        command_status = ("matched" if command_evidence else
+                          "not_assessable" if not coverage_ok or not normalized else
+                          "no_match_in_explore")
         rows.append({
             "link_id": step["link_id"], "ability_id": step["ability_id"],
             "ability_name": step["ability_name"], "windows_host": host,
@@ -306,6 +358,12 @@ def correlate(report, links, explore):
             "matched_specific_indicator_event_ids": specific_event_ids,
             "matched_generic_indicators": generic,
             "matched_event_count": len(evidence), "matched_events": evidence,
+            "command_evidence_status": command_status,
+            "matched_command_process_event_ids": list(dict.fromkeys(
+                item["event_id"] for item in command_evidence if item["event_id"])),
+            "matched_command_process_count": len(command_evidence),
+            "best_command_similarity": (max(item["similarity"] for item in command_evidence)
+                                        if command_evidence else None),
             "matched_descendant_event_count": sum(e["match_basis"] == "descendant_process"
                                                   for e in evidence),
             "ambiguous_event_indices": sorted(set(ambiguous[i])),
@@ -316,7 +374,8 @@ def correlate(report, links, explore):
         "s1_explore_collection_status": explore.get("collection_status"),
         "window_finalized": explore.get("window_finalized"),
         "explore_event_count": explore.get("event_count"),
-        "correlation_method": "host + UTC step interval (-30/+90 sec) + distinctive command/artifact or PID; follow uniquely owned S1 process creation keys through descendants; indicators stay linked to their responsible process",
+        "indirect_lineage_grace_seconds": INDIRECT_LINEAGE_GRACE_SECONDS,
+        "correlation_method": "host + UTC step interval (-30/+90 sec) + distinctive command/artifact or PID; follow uniquely owned S1 process creation keys through descendants only through step end +10 sec; indicators stay linked to their responsible process",
         "limitations": [
             "S1 Explore is limited to known threat stories and does not contain all endpoint activity.",
             "A missing match is not proof an ability was undetected.",
@@ -324,6 +383,9 @@ def correlate(report, links, explore):
             "Threat-level indicators from the S1 Overview have no per-ability timestamps in this export.",
             "Matching is heuristic; review event IDs and commands in the source exports before final scoring.",
             "Process-tree attribution starts from a distinct matched process creation event; shared agent ancestors are not treated as ability evidence.",
+            "Indirect process-tree matches after step end +10 seconds are not assigned; direct PID/command matches retain the 90-second window.",
+            "Raw exports from overlapping operation windows can share event IDs; deduplicate IDs before aggregating run-level counts.",
+            "Matching an S1 process command to a CALDERA ability proves process visibility, not a new S1 threat alert or technique-specific detection.",
         ],
         "results": rows,
     }
@@ -335,6 +397,17 @@ def write_results(run_dir):
     links = json.loads(links_path.read_text(encoding="utf-8-sig")) if links_path.exists() else []
     explore = json.loads((run_dir / "s1-explore-events.json").read_text(encoding="utf-8-sig"))
     output = correlate(report, links, explore)
+    known_stories = explore.get("threat_ids_scanned")
+    output["s1_explore_coverage_status"] = explore.get("coverage_status") or (
+        "no_known_threat_stories" if known_stories == [] else
+        "known_threat_stories_only" if isinstance(known_stories, list) else "unknown")
+    agent_path = run_dir / "s1-agent-status.json"
+    if agent_path.exists():
+        agent = json.loads(agent_path.read_text(encoding="utf-8-sig"))
+        output["s1_agent_observation_at_collection"] = agent.get("observation")
+        output["s1_agent_status_collected_at"] = agent.get("collected_at")
+    else:
+        output["s1_agent_observation_at_collection"] = "not_collected"
     threats_path = run_dir / "s1-threats.json"
     if threats_path.exists():
         threats = json.loads(threats_path.read_text(encoding="utf-8-sig"))
@@ -355,21 +428,32 @@ def write_results(run_dir):
         writer = csv.writer(handle)
         writer.writerow(("link_id", "ability_id", "ability_name", "windows_host", "caldera_start_utc",
                          "caldera_end_utc", "caldera_status", "s1_explore_collection_status",
+                         "s1_explore_coverage_status", "s1_agent_observation_at_collection",
                          "window_finalized", "s1_assessment", "matched_event_count",
                          "matched_descendant_event_count", "matched_indicator_count",
                          "matched_indicators", "matched_specific_indicators",
-                         "matched_specific_indicator_event_ids"))
+                         "matched_specific_indicator_event_ids", "command_evidence_status",
+                         "matched_command_process_count", "matched_command_process_event_ids",
+                         "best_command_similarity"))
         for row in output["results"]:
             writer.writerow((row["link_id"], row["ability_id"], row["ability_name"], row["windows_host"],
                              row["caldera_start_utc"], row["caldera_end_utc"], row["caldera_status"],
-                             output["s1_explore_collection_status"], output["window_finalized"],
+                             output["s1_explore_collection_status"],
+                             output["s1_explore_coverage_status"],
+                             output["s1_agent_observation_at_collection"], output["window_finalized"],
                              row["s1_assessment"], row["matched_event_count"],
                              row["matched_descendant_event_count"], row["matched_indicator_count"],
                              "; ".join(row["matched_indicators"]),
                              "; ".join(row["matched_specific_indicators"]),
-                             "; ".join(row["matched_specific_indicator_event_ids"])))
+                             "; ".join(row["matched_specific_indicator_event_ids"]),
+                             row["command_evidence_status"], row["matched_command_process_count"],
+                             "; ".join(row["matched_command_process_event_ids"]),
+                             row["best_command_similarity"] if row["best_command_similarity"] is not None else ""))
     temp_csv.replace(csv_path)
     print(f"Linked {len(output['results'])} CALDERA step(s) to S1 Explore: {destination}")
+    if (run_dir / "results" / "results.csv").is_file():
+        from merge_results import merge_run_csv
+        merge_run_csv(run_dir, output)
     return output
 
 

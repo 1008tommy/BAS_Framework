@@ -100,12 +100,59 @@ def threat_host(threat):
     return None
 
 
+def agent_status_snapshot(base, token, host, start, end, operation_id):
+    """Capture current agent health; it is not a historical status timeline."""
+    short_name = host.split(".", 1)[0].casefold()
+    agents = []
+    seen_ids = set()
+    error = None
+    try:
+        pages = get_pages(base, token,
+                          {"computerName__contains": short_name, "limit": 100},
+                          "/web/api/v2.1/agents")
+        for page in pages:
+            for item in page:
+                if not isinstance(item, dict):
+                    continue
+                name = item.get("computerName")
+                if not isinstance(name, str) or name.split(".", 1)[0].casefold() != short_name:
+                    continue
+                identifier = str(item.get("id") or "")
+                if identifier and identifier in seen_ids:
+                    continue
+                seen_ids.add(identifier)
+                agents.append({field: item.get(field) for field in (
+                    "id", "uuid", "computerName", "siteName", "agentVersion",
+                    "isActive", "isDecommissioned", "isUninstalled", "infected",
+                    "networkStatus", "lastActiveDate", "registeredAt", "lastIpToMgmt",
+                    "operationalState")})
+    except (ValueError, OSError, json.JSONDecodeError) as exc:
+        error = str(exc)
+    observation = ("unavailable" if error else "not_found" if not agents else
+                   "found" if len(agents) == 1 else "multiple_matches")
+    return {
+        "source": "SentinelOne Management API v2.1 /agents",
+        "collected_at": datetime.now(timezone.utc).isoformat(),
+        "operation_id": operation_id, "windows_host": host,
+        "window_start": start.isoformat(), "window_end": end.isoformat(),
+        "collection_status": "error" if error else "success",
+        "observation": observation, "match_count": len(agents),
+        "agents": agents, "error": error,
+        "limitations": [
+            "This is an agent inventory snapshot at collection time, not agent state throughout the operation window.",
+            "An uninfected agent can still record activity; infected is not an endpoint telemetry count.",
+            "A missing threat story cannot establish that an ability was not observed by the endpoint agent."
+        ],
+    }
+
+
 def operation_window(operation_id, config_path, selected_host):
     """Derive an S1 window from CALDERA alone; Wazuh is not contacted."""
     from caldera_api import Caldera
 
     config = json.loads(config_path.read_text(encoding="utf-8-sig"))
-    key = os.environ.get("BAS_CALDERA_KEY") or getpass.getpass("CALDERA red API key: ")
+    key = (os.environ.get("BAS_CALDERA_KEY") or config.get("caldera_red_api_key") or
+           getpass.getpass("CALDERA red API key: "))
     if not key.strip():
         raise ValueError("CALDERA red API key is required")
     client = Caldera(config["caldera_url"], key.strip())
@@ -279,6 +326,7 @@ def collect_window(run_dir, base, token, host, start, end, operation_id=None,
         "window_start": start.isoformat(),
         "window_end": end.isoformat(),
         "collection_status": "partial" if event_errors else "success",
+        "known_host_threat_count": len(seen_host_threats),
         "threats_scanned": related_threats,
         "event_count": len(in_window_events),
         "events_missing_created_at": missing_event_time,
@@ -300,6 +348,9 @@ def collect_window(run_dir, base, token, host, start, end, operation_id=None,
         "window_start": start.isoformat(),
         "window_end": end.isoformat(),
         "collection_status": "partial" if explore_errors else "success",
+        "coverage_status": ("known_threat_stories_only" if seen_host_threats
+                            else "no_known_threat_stories"),
+        "known_host_threat_count": len(seen_host_threats),
         "threat_ids_scanned": sorted(seen_host_threats),
         "records_scanned": explore_scanned,
         "event_count": len(explore_events),
@@ -312,10 +363,12 @@ def collect_window(run_dir, base, token, host, start, end, operation_id=None,
             "Events are matched using createdAt or processStartTime; verify process path and command before attribution."
         ],
     }
+    agent_status = agent_status_snapshot(base, token, host, start, end, operation_id)
     run_dir.mkdir(parents=True, exist_ok=True)
     for filename, payload in (("s1-threats.json", result),
                               ("s1-threat-events.json", events_result),
-                              ("s1-explore-events.json", explore_result)):
+                              ("s1-explore-events.json", explore_result),
+                              ("s1-agent-status.json", agent_status)):
         destination = run_dir / filename
         temporary = run_dir / (filename + ".tmp")
         with temporary.open("w", encoding="utf-8") as output:
@@ -323,6 +376,10 @@ def collect_window(run_dir, base, token, host, start, end, operation_id=None,
         temporary.replace(destination)
     print(f"Saved {len(threats)} new threat(s), {len(in_window_events)} threat event(s), "
           f"and {len(explore_events)} Explore record(s) in the window for {host} to {run_dir}")
+    if not seen_host_threats:
+        print(f"No known S1 threat story for {host}; Explore cannot assess endpoint activity "
+              "outside threat stories.")
+    print(f"S1 agent inventory: {agent_status['observation']} at collection time")
     if any(skipped.values()):
         print("Skipped records:", skipped)
     if event_errors:
@@ -345,8 +402,13 @@ def main():
     target.add_argument("--operation", help="CALDERA operation ID; Wazuh need not be running")
     parser.add_argument("--config", type=Path, default=Path(__file__).resolve().parent / "config.json")
     parser.add_argument("--host", help="Windows host for a multiple-host operation")
-    parser.add_argument("--url", default="https://s1.apt29.test", help="S1 Management HTTPS URL")
+    parser.add_argument("--url", help="S1 Management HTTPS URL (otherwise use config.json)")
+    parser.add_argument("--out", type=Path, help="S1-only output folder (with --operation)")
     args = parser.parse_args()
+    config = json.loads(args.config.read_text(encoding="utf-8-sig"))
+    args.url = args.url or config.get("s1_url") or "https://s1.apt29.test"
+    if args.out and not args.operation:
+        parser.error("--out is only valid with --operation")
     if args.run and not (args.run / "run-metadata.json").is_file():
         parser.error(f"No run-metadata.json in {args.run}. Use an existing run folder printed by collect_operation.py.")
     parts = urlsplit(args.url)
@@ -359,10 +421,11 @@ def main():
             print(f"CALDERA operation {operation_id}: {state}; host {host}; window {start.isoformat()} to {end.isoformat()}")
             if not finalized:
                 print("Operation has not finished; this S1 export is provisional. Recollect after CALDERA finishes.")
-            destination = Path(__file__).resolve().parent / "runs" / f"s1-{operation_id}-{host.casefold()}"
+            destination = args.out or Path(__file__).resolve().parent / "runs" / f"s1-{operation_id}-{host.casefold()}"
         else:
             destination = args.run
-        token = os.environ.get("BAS_S1_API_TOKEN") or getpass.getpass("SentinelOne API token: ")
+        token = (os.environ.get("BAS_S1_API_TOKEN") or config.get("s1_api_token") or
+                 getpass.getpass("SentinelOne API token: "))
         if not token.strip():
             raise ValueError("An S1 API token is required")
         if args.operation:

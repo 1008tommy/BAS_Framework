@@ -159,6 +159,26 @@ def output_dir(base, host, agent_id, multiple):
     slug = re.sub(r"[^a-z0-9]+", "-", host.casefold()).strip("-") or "host"
     return base.with_name(f"{base.name}-{slug}-{agent_id}")
 
+
+def ubuntu_password(config, purpose):
+    """Resolve SSH/sudo passwords without putting them in commands or evidence."""
+    if purpose == "ssh":
+        value = (os.environ.get("BAS_SSH_PASSWORD") or
+                 config.get("wazuh_password"))
+        prompt = f"Ubuntu SSH password for {config['wazuh_user']}@{config['wazuh_host']}: "
+    elif purpose == "sudo":
+        value = (os.environ.get("BAS_SUDO_PASSWORD") or
+                 config.get("wazuh_sudo_password") or
+                 config.get("wazuh_password"))
+        prompt = "Ubuntu sudo password (normally the same Ubuntu password): "
+    else:
+        raise ValueError("Unknown Ubuntu password purpose")
+    if value is None or value == "":
+        value = getpass.getpass(prompt)
+    if not isinstance(value, str) or not value:
+        raise ValueError("Ubuntu password must be a nonempty string")
+    return value
+
 def connect(config):
     try:
         import paramiko
@@ -170,7 +190,7 @@ def connect(config):
     client = paramiko.SSHClient()
     client.load_host_keys(str(known))
     client.set_missing_host_key_policy(paramiko.RejectPolicy())
-    password = os.environ.get("BAS_SSH_PASSWORD") or getpass.getpass(f"Ubuntu SSH password for {config['wazuh_user']}@{config['wazuh_host']}: ")
+    password = ubuntu_password(config, "ssh")
     try:
         client.connect(config["wazuh_host"], port=config.get("wazuh_port",22),
                        username=config["wazuh_user"], password=password,
@@ -216,7 +236,8 @@ def run(args):
     parts = urlsplit(url)
     if parts.scheme not in ("http","https") or not parts.hostname or parts.username or parts.query or parts.fragment:
         raise ValueError("Invalid CALDERA URL")
-    key = (os.environ.get("BAS_CALDERA_KEY") or getpass.getpass("CALDERA red API key (not dashboard password): ")).strip()
+    key = (os.environ.get("BAS_CALDERA_KEY") or config.get("caldera_red_api_key") or
+           getpass.getpass("CALDERA red API key (not dashboard password): ")).strip()
     if not key:
         raise ValueError("An API key is required")
     if args.list:
@@ -281,7 +302,7 @@ def collect_target(args, config, url, key, operation, report, links, original_st
         clock = float(remote(client, "date -u +%s").strip())
         if abs(clock-datetime.now(timezone.utc).timestamp()) > 30:
             raise ValueError("Wazuh and this computer differ by over 30 seconds; synchronize clocks")
-        sudo_password = os.environ.get("BAS_SUDO_PASSWORD") or getpass.getpass("Ubuntu sudo password (normally the same Ubuntu password): ")
+        sudo_password = ubuntu_password(config, "sudo")
         program = (HERE/"remote_collect.py").read_bytes()
         encoded = base64.b64encode(program).decode("ascii")
         # Only trusted bundled collector code is executed, never content from reports.

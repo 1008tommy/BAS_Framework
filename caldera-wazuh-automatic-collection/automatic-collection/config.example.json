@@ -1,8 +1,12 @@
 {
   "caldera_url": "http://(Whatever your IP address for the CALDERA server is):8888",
+  "caldera_red_api_key": "",
+  "s1_url": "https://s1.apt29.test",
+  "s1_api_token": "",
   "wazuh_host": "(Whatever your IP address for the Wazuh server is)",
   "wazuh_port": 22,
   "wazuh_user": "labadmin",
+  "wazuh_password": "",
   "windows_host": "WIN11-TEST01",
   "wazuh_agent_id": "001",
   "wazuh_agent_ids": {

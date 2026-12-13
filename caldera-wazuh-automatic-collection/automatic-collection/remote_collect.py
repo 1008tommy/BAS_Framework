@@ -20,6 +20,23 @@ def event_time(record):
         raise ValueError("Record has neither systemTime nor timestamp")
     return stamp(text)
 
+
+def finish_active_line(stream, raw, timeout=1.5):
+    """Finish only the line cut by the initial file-size snapshot.
+
+    The live JSONL file may grow while it is read. Stop at the first newline,
+    so later writes do not move the snapshot boundary or create a new tail.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        suffix = stream.readline()
+        if suffix:
+            raw += suffix
+            if raw.endswith(b"\n"):
+                break
+        time.sleep(0.05)
+    return raw
+
 def collect(root, agent, start, end, source="alerts"):
     if end <= start:
         raise ValueError("Invalid collection interval")
@@ -75,6 +92,14 @@ def collect(root, agent, start, end, source="alerts"):
                     remaining -= len(raw)
                 if not raw.strip():
                     continue
+                if remaining == 0 and path == paths[0] and not raw.endswith(b"\n"):
+                    # If the bounded snapshot cut through the writer's active
+                    # line, allow that same line to finish. Do not read a later
+                    # line: it was outside the original snapshot.
+                    try:
+                        json.loads(raw)
+                    except (ValueError, TypeError):
+                        raw = finish_active_line(stream, raw)
                 try:
                     record = json.loads(raw)
                 except (ValueError, TypeError) as error:
