@@ -2,7 +2,7 @@
 
 This guide describes the two-host lab used for CALDERA APT29 emulation and Wazuh detection testing in November–December 2026. The VM names and private addresses below are an **example allocation**; choose unused addresses on one private subnet when recreating it. The [root README](../README.md) covers the portable CALDERA setup and earlier scenarios. This page records the additional VM, file, account, and evidence prerequisites found while testing APT29 abilities; it does not repeat CALDERA installation or profile import steps.
 
-Selected Day 1 APT29 abilities were exercised, including collection, a lab upload, and movement to `NASHUA`. The full multi-day profile and Wazuh detection coverage have **not** been validated. SentinelOne has **not** been deployed or validated in this lab.
+Selected Day 1 APT29 abilities were exercised, including collection, a lab upload, and movement to `NASHUA`. This guide records the original setup work. SentinelOne was deployed later, and separate Wazuh and S1 collections were completed. A full same-run dual-control comparison remains pending; see the [current handover](apt29-full-run-handover.md).
 
 ## Lab inventory
 
@@ -180,4 +180,4 @@ CALDERA operation/API times and the collector's collection window are **UTC**. T
 
 Also check free space on the Ubuntu servers before an operation (`df -h`; check any user quota where configured). CALDERA previously exited during report writing with `OSError: [Errno 122] Disk quota exceeded`. Preserve reports and the collected run folder before clearing only known, expendable lab output.
 
-Record the snapshot set, operation ID, host and Wazuh agent IDs, UTC start/end window, ability statuses, matching archives, alerts, and missing evidence for each run. The two client agents do **not** cover `NEWYORK`'s AD events. Wazuh process telemetry and a generic alert have been verified; APT29 detection coverage and SentinelOne collection still require separate validation.
+Record the snapshot set, operation ID, host and Wazuh agent IDs, UTC start/end window, ability statuses, matching archives, alerts, and missing evidence for each run. The two client agents do **not** cover `NEWYORK`'s AD events. Wazuh process telemetry and a generic alert were verified during the original setup. See the [current handover](apt29-full-run-handover.md) for later S1 evidence and the pending same-run comparison.

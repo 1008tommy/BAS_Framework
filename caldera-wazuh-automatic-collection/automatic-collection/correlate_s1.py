@@ -1,0 +1,387 @@
+"""Conservatively link CALDERA steps to timestamped SentinelOne Explore events.
+
+Usage: python correlate_s1.py --run runs/s1-<operation-id>-<host>
+The run must contain caldera-report.json and s1-explore-events.json.
+"""
+
+import argparse
+import csv
+import json
+import re
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+
+FILE_RE = re.compile(r"(?<![\w.*])([a-z0-9_.-]+\.(?:exe|dll|ps1|scr|bat|cmd|vbs|js|py|zip|docx?|png|jpg))\b", re.I)
+WORD_RE = re.compile(r"[a-z][a-z0-9_.-]{6,}", re.I)
+GENERIC_FILES = {"powershell.exe", "pwsh.exe", "cmd.exe", "conhost.exe", "python.exe", "rundll32.exe"}
+GENERIC_WORDS = {
+    "powershell.exe", "pwsh.exe", "cmd.exe", "conhost.exe", "python.exe",
+    "windows", "program", "process", "server", "command", "public", "users",
+    "apt29lab", "http", "https", "localhost", "noprofile", "noninteractive",
+    "erroractionpreference", "start-process", "write-output", "test-path",
+}
+GENERIC_INDICATORS = {"remote memory allocation", "remote memory free"}
+
+
+def timestamp(value):
+    if isinstance(value, (int, float)):
+        return datetime.fromtimestamp(value / 1000 if value > 1e12 else value, timezone.utc)
+    if not isinstance(value, str):
+        raise ValueError("missing timestamp")
+    result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if result.tzinfo is None:
+        raise ValueError("timestamp has no UTC offset")
+    return result.astimezone(timezone.utc)
+
+
+def scrub_passwords(value):
+    # PsExec exposes its -p argument in process command lines. Never repeat it
+    # in correlation artifacts, and do not use it as a matching fingerprint.
+    return re.sub(r"(?i)(?<!\w)(-p(?:assword)?\s+)(?:\S+)", r"\1[redacted]", value)
+
+
+def words(value):
+    return {w.casefold() for w in WORD_RE.findall(scrub_passwords(value))
+            if w.casefold() not in GENERIC_WORDS and not w.isdigit()
+            and not re.fullmatch(r"\d+(?:\.\d+)+", w)}
+
+
+def files(value):
+    return {f.casefold() for f in FILE_RE.findall(scrub_passwords(value))
+            if f.casefold() not in GENERIC_FILES}
+
+
+def short_host(value):
+    return str(value or "").split(".", 1)[0].casefold()
+
+
+def steps_for_host(report, links, host):
+    hosts = {a.get("paw"): short_host(a.get("host"))
+             for a in report.get("host_group", []) if isinstance(a, dict)}
+    by_id = {str(x.get("id")): x for x in links if isinstance(x, dict)}
+    result = []
+    for paw, group in report.get("steps", {}).items():
+        if hosts.get(paw) != short_host(host):
+            continue
+        for step in group.get("steps", []):
+            if not isinstance(step, dict) or not step.get("run"):
+                continue
+            link_id = str(step.get("link_id") or "")
+            link = by_id.get(link_id, {})
+            if link.get("cleanup"):
+                continue
+            start = timestamp(step.get("delegated") or step.get("agent_reported_time") or step["run"])
+            end = timestamp(step["run"])
+            if end < start:
+                raise ValueError(f"CALDERA step {link_id} has reversed timestamps")
+            command = step.get("command") or step.get("plaintext_command") or link.get("plaintext_command") or ""
+            result.append({
+                "link_id": link_id,
+                "ability_id": step.get("ability_id") or (link.get("ability") or {}).get("ability_id"),
+                "ability_name": step.get("name") or (link.get("ability") or {}).get("name"),
+                "caldera_status": step.get("status"),
+                "caldera_start_utc": start.isoformat(),
+                "caldera_end_utc": end.isoformat(),
+                "pid": str(step.get("pid") or ""),
+                "_start": start,
+                "_end": end,
+                "_files": files(command),
+                "_words": words(command),
+            })
+    return sorted(result, key=lambda x: (x["_start"], x["link_id"]))
+
+
+def event_text(event):
+    fields = ("processName", "processDisplayName", "processImagePath", "processCmd",
+              "fileFullName", "taskName", "taskPath", "registryPath", "networkUrl",
+              "dnsRequest", "dstIp", "dstPort")
+    return " ".join(str(event.get(k) or "") for k in fields)
+
+
+def indicator_name(event):
+    name = event.get("indicatorName")
+    if isinstance(name, str) and name.strip():
+        return name.strip()
+    if "indicator" not in str(event.get("eventType") or "").casefold():
+        return None
+    description = event.get("indicatorDescription")
+    if isinstance(description, str) and description.strip():
+        return description.strip()
+    if event.get("indicatorCategory"):
+        return "S1 indicator (name unavailable)"
+    return None
+
+
+def process_key(threat_id, event):
+    unique = event.get("processUniqueKey")
+    return (str(threat_id), str(unique)) if unique and str(unique) != "0" else None
+
+
+def parent_process_key(threat_id, event):
+    unique = event.get("parentProcessUniqueKey")
+    return (str(threat_id), str(unique)) if unique and str(unique) != "0" else None
+
+
+def process_creation(event):
+    event_type = str(event.get("eventType") or "").casefold()
+    return "process creation" in event_type or "process start" in event_type
+
+
+def correlate(report, links, explore):
+    host = explore.get("windows_host")
+    if not host:
+        raise ValueError("S1 Explore export has no windows_host")
+    if explore.get("operation_id") and report.get("id") and explore["operation_id"] != report["id"]:
+        raise ValueError("CALDERA and S1 operation IDs differ")
+    steps = steps_for_host(report, links, host)
+    if not steps:
+        raise ValueError(f"CALDERA report has no completed steps for {host}")
+    if not isinstance(explore.get("events"), list):
+        raise ValueError("S1 Explore export has no events list")
+    term_counts = Counter(w for step in steps for w in step["_words"])
+    file_counts = Counter(f for step in steps for f in step["_files"])
+    coverage_ok = explore.get("collection_status") == "success" and explore.get("window_finalized") is not False
+    before, after = timedelta(seconds=30), timedelta(seconds=90)
+    assigned = defaultdict(list)
+    ambiguous = defaultdict(list)
+    normalized = []
+
+    for index, item in enumerate(explore["events"]):
+        if not isinstance(item, dict):
+            continue
+        event = item.get("event") if isinstance(item.get("event"), dict) else item
+        event_host = event.get("agentName") or event.get("agentComputerName")
+        if event_host and short_host(event_host) != short_host(host):
+            continue
+        try:
+            when = timestamp(item.get("matched_time_utc") or event.get("createdAt") or event.get("processStartTime"))
+        except (ValueError, OverflowError, OSError):
+            continue
+        if explore.get("window_start") and when < timestamp(explore["window_start"]):
+            continue
+        if explore.get("window_end") and when > timestamp(explore["window_end"]):
+            continue
+        threat_id = item.get("threat_id") or event.get("tid") or ""
+        text = event_text(event)
+        event_files = files(text)
+        event_words = words(text)
+        event_pid = str(event.get("pid") or "")
+        candidates = []
+        for i, step in enumerate(steps):
+            if not step["_start"] - before <= when <= step["_end"] + after:
+                continue
+            pid_match = bool(event_pid and step["pid"] and event_pid == step["pid"])
+            rare_files = {f for f in event_files & step["_files"] if file_counts[f] == 1}
+            rare_words = {w for w in event_words & step["_words"] if term_counts[w] == 1}
+            # A hostname, shared agent name, or coincidental timestamp is not
+            # enough. Require a PID, a distinctive file, or two rare words.
+            score = (10 if pid_match else 0) + 5 * len(rare_files) + min(len(rare_words), 4)
+            strong = pid_match or bool(rare_files) or len(rare_words) >= 2
+            if strong:
+                candidates.append((score, i, "pid" if pid_match else "distinctive_file" if rare_files else "command_terms"))
+            elif indicator_name(event):
+                # Only an unlinked indicator needs manual attribution review.
+                # Ordinary events in a busy operation do not make every step
+                # ambiguous merely because their timestamps overlap.
+                ambiguous[i].append(index)
+        entry = {
+            "source_event_index": index,
+            "s1_threat_id": str(threat_id),
+            "event_time_utc": when.isoformat(),
+            "event_id": str(event.get("id") or ""),
+            "process_name": str(event.get("processName") or event.get("processDisplayName") or ""),
+            "event_type": str(event.get("eventType") or ""),
+            "indicator": indicator_name(event),
+            "process_key": process_key(threat_id, event),
+            "parent_process_key": parent_process_key(threat_id, event),
+            "is_process_creation": process_creation(event),
+        }
+        normalized.append(entry)
+        if candidates:
+            best = max(x[0] for x in candidates)
+            winners = [x for x in candidates if x[0] == best]
+            if len(winners) == 1:
+                _, step_index, basis = winners[0]
+                assigned[step_index].append((entry, basis))
+            else:
+                for _, step_index, _ in winners:
+                    ambiguous[step_index].append(index)
+
+    # Anchor only on directly matched process creation records. A file or
+    # indicator event can carry the Sandcat agent's process key; using it as
+    # a root would incorrectly attribute all later agent activity to a step.
+    root_claims = defaultdict(set)
+    for step_index, matches in assigned.items():
+        for entry, _ in matches:
+            if entry["is_process_creation"] and entry["process_key"]:
+                root_claims[entry["process_key"]].add(step_index)
+
+    children = defaultdict(list)
+    for entry in normalized:
+        child, parent = entry["process_key"], entry["parent_process_key"]
+        if entry["is_process_creation"] and child and parent and child != parent:
+            children[parent].append((child, timestamp(entry["event_time_utc"])))
+
+    # A process may be reached from two overlapping abilities. Keep its
+    # events unassigned until a single owner can be established.
+    claims = defaultdict(set)
+    depths = {}
+    queue = [(key, next(iter(owners)), 0)
+             for key, owners in root_claims.items() if len(owners) == 1]
+    while queue:
+        key, owner, depth = queue.pop()
+        if owner in claims[key]:
+            continue
+        claims[key].add(owner)
+        depths[(key, owner)] = depth
+        for child, created in children.get(key, []):
+            if child in root_claims and root_claims[child] != {owner}:
+                continue
+            if steps[owner]["_start"] - before <= created <= steps[owner]["_end"] + after:
+                queue.append((child, owner, depth + 1))
+    key_owner = {key: next(iter(owners)) for key, owners in claims.items() if len(owners) == 1}
+
+    directly_assigned = {e["source_event_index"] for rows in assigned.values() for e, _ in rows}
+    for entry in normalized:
+        if entry["source_event_index"] in directly_assigned:
+            continue
+        process_owner = key_owner.get(entry["process_key"])
+        parent_owner = key_owner.get(entry["parent_process_key"]) if entry["indicator"] else None
+        owners = {owner for owner in (process_owner, parent_owner) if owner is not None}
+        if len(owners) != 1:
+            continue
+        owner = next(iter(owners))
+        event_time = timestamp(entry["event_time_utc"])
+        if not steps[owner]["_start"] - before <= event_time <= steps[owner]["_end"] + after:
+            continue
+        if process_owner is not None:
+            basis = ("descendant_process" if depths.get((entry["process_key"], owner), 0) > 0
+                     else "same_s1_process")
+        else:
+            basis = "responsible_parent_process"
+        assigned[owner].append((entry, basis))
+
+    linked_indices = {entry["source_event_index"] for matches in assigned.values()
+                      for entry, _ in matches}
+    for step_index in ambiguous:
+        ambiguous[step_index] = [index for index in ambiguous[step_index]
+                                 if index not in linked_indices]
+
+    rows = []
+    for i, step in enumerate(steps):
+        evidence = []
+        for entry, basis in sorted(assigned[i], key=lambda x: (x[0]["event_time_utc"], x[0]["source_event_index"])):
+            record = {k: v for k, v in entry.items()
+                      if k not in ("process_key", "parent_process_key", "is_process_creation")}
+            record["match_basis"] = basis
+            evidence.append(record)
+        indicators = sorted({e["indicator"] for e in evidence if e["indicator"]})
+        specific = [name for name in indicators if name.casefold() not in GENERIC_INDICATORS]
+        generic = [name for name in indicators if name.casefold() in GENERIC_INDICATORS]
+        specific_event_ids = [e["event_id"] for e in evidence
+                              if e["indicator"] in specific and e["event_id"]]
+        if specific:
+            assessment = "s1_specific_indicator_observed"
+        elif generic:
+            assessment = "s1_generic_indicator_only"
+        elif evidence:
+            assessment = "s1_process_observed"
+        elif ambiguous[i]:
+            assessment = "ambiguous"
+        elif not coverage_ok or not normalized:
+            assessment = "not_assessable"
+        else:
+            assessment = "no_matched_explore_evidence"
+        rows.append({
+            "link_id": step["link_id"], "ability_id": step["ability_id"],
+            "ability_name": step["ability_name"], "windows_host": host,
+            "caldera_status": step["caldera_status"],
+            "caldera_start_utc": step["caldera_start_utc"],
+            "caldera_end_utc": step["caldera_end_utc"],
+            "s1_assessment": assessment,
+            "matched_indicator_count": len(indicators), "matched_indicators": indicators,
+            "matched_specific_indicators": specific,
+            "matched_specific_indicator_event_ids": specific_event_ids,
+            "matched_generic_indicators": generic,
+            "matched_event_count": len(evidence), "matched_events": evidence,
+            "matched_descendant_event_count": sum(e["match_basis"] == "descendant_process"
+                                                  for e in evidence),
+            "ambiguous_event_indices": sorted(set(ambiguous[i])),
+        })
+    return {
+        "operation_id": explore.get("operation_id"),
+        "windows_host": host,
+        "s1_explore_collection_status": explore.get("collection_status"),
+        "window_finalized": explore.get("window_finalized"),
+        "explore_event_count": explore.get("event_count"),
+        "correlation_method": "host + UTC step interval (-30/+90 sec) + distinctive command/artifact or PID; follow uniquely owned S1 process creation keys through descendants; indicators stay linked to their responsible process",
+        "limitations": [
+            "S1 Explore is limited to known threat stories and does not contain all endpoint activity.",
+            "A missing match is not proof an ability was undetected.",
+            "Common Remote Memory Allocation/Free events are separated from specific behavioral indicators; neither alone proves a new S1 threat verdict.",
+            "Threat-level indicators from the S1 Overview have no per-ability timestamps in this export.",
+            "Matching is heuristic; review event IDs and commands in the source exports before final scoring.",
+            "Process-tree attribution starts from a distinct matched process creation event; shared agent ancestors are not treated as ability evidence.",
+        ],
+        "results": rows,
+    }
+
+
+def write_results(run_dir):
+    report = json.loads((run_dir / "caldera-report.json").read_text(encoding="utf-8-sig"))
+    links_path = run_dir / "caldera-links.json"
+    links = json.loads(links_path.read_text(encoding="utf-8-sig")) if links_path.exists() else []
+    explore = json.loads((run_dir / "s1-explore-events.json").read_text(encoding="utf-8-sig"))
+    output = correlate(report, links, explore)
+    threats_path = run_dir / "s1-threats.json"
+    if threats_path.exists():
+        threats = json.loads(threats_path.read_text(encoding="utf-8-sig"))
+        output["new_threat_count"] = threats.get("threat_count")
+    destination = run_dir / "s1-ability-correlation.json"
+    backup = run_dir / "s1-ability-correlation.before-process-tree.json"
+    if destination.exists() and not backup.exists():
+        backup.write_bytes(destination.read_bytes())
+    temp = destination.with_suffix(".json.tmp")
+    temp.write_text(json.dumps(output, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    temp.replace(destination)
+    csv_path = run_dir / "s1-ability-correlation.csv"
+    csv_backup = run_dir / "s1-ability-correlation.before-process-tree.csv"
+    if csv_path.exists() and not csv_backup.exists():
+        csv_backup.write_bytes(csv_path.read_bytes())
+    temp_csv = csv_path.with_suffix(".csv.tmp")
+    with temp_csv.open("w", newline="", encoding="utf-8-sig") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(("link_id", "ability_id", "ability_name", "windows_host", "caldera_start_utc",
+                         "caldera_end_utc", "caldera_status", "s1_explore_collection_status",
+                         "window_finalized", "s1_assessment", "matched_event_count",
+                         "matched_descendant_event_count", "matched_indicator_count",
+                         "matched_indicators", "matched_specific_indicators",
+                         "matched_specific_indicator_event_ids"))
+        for row in output["results"]:
+            writer.writerow((row["link_id"], row["ability_id"], row["ability_name"], row["windows_host"],
+                             row["caldera_start_utc"], row["caldera_end_utc"], row["caldera_status"],
+                             output["s1_explore_collection_status"], output["window_finalized"],
+                             row["s1_assessment"], row["matched_event_count"],
+                             row["matched_descendant_event_count"], row["matched_indicator_count"],
+                             "; ".join(row["matched_indicators"]),
+                             "; ".join(row["matched_specific_indicators"]),
+                             "; ".join(row["matched_specific_indicator_event_ids"])))
+    temp_csv.replace(csv_path)
+    print(f"Linked {len(output['results'])} CALDERA step(s) to S1 Explore: {destination}")
+    return output
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run", required=True, type=Path, help="Run folder with CALDERA report and S1 Explore export")
+    args = parser.parse_args()
+    try:
+        write_results(args.run)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        parser.exit(1, f"ERROR: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

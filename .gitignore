@@ -33,6 +33,8 @@ wazuh-archives*.json
 run-metadata*.json
 results*.csv
 results*.json
+s1-*.json
+s1-*.csv
 
 # Scrubbed fixtures for the offline tests are committed on purpose
 !tests/fixtures/**

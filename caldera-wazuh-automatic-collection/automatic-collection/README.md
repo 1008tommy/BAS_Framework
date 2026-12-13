@@ -51,6 +51,73 @@ Prerequisites in the lab: Caldera running in tmux, the scenario bundle installed
 - **One scenario from the CLI:** `python run_scenario.py scenarios/discovery.json --collect`
 - **Score an operation that already ran:** `python collect_operation.py --list`, then
   `python collect_operation.py --operation <id>`
+- **Collect SentinelOne without Wazuh:**
+
+  ```powershell
+  $operationId = Read-Host 'CALDERA operation ID'
+  python .\collect_s1.py --operation $operationId
+  ```
+
+  Enter the CALDERA red API key and S1 API token at their hidden prompts. This
+  reads the operation report, queries S1, and saves `s1-threats.json`,
+  `s1-threat-events.json`, `s1-explore-events.json`, `caldera-report.json`,
+  `caldera-links.json`, `s1-ability-correlation.json`, and
+  `s1-ability-correlation.csv` under
+  `runs/s1-<operation-id>-<host>/`. If CALDERA is still in cleanup, the saved
+  window is marked provisional; run the same command again after it finishes.
+  When an operation has multiple Windows hosts, use `--host SCRANTON` or
+  `--host NASHUA` to collect each one. Run folders are gitignored because
+  CALDERA commands and S1 events can contain lab credentials.
+- **Save SentinelOne threats for an existing run:**
+  After collecting the intended operation, run the following from this folder to
+  select the newest saved run:
+
+  ```powershell
+  $run = Get-ChildItem .\runs -Directory | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+  python .\collect_s1.py --run $run.FullName
+  ```
+
+  Enter a site-scoped S1 API token
+  at the hidden prompt. The script uses `https://s1.apt29.test` by default; use
+  `--url https://<your-management-host>` for a different lab. The Windows PC running
+  the script must resolve that hostname and trust the management certificate.
+  It saves `s1-threats.json`, `s1-threat-events.json`, and `s1-explore-events.json`
+  beside the run's Wazuh files. The first file contains only threats first
+  created on that Windows host during the run's saved time window. The second
+  contains timestamped threat events. The third contains in-window Explore
+  process and other records from the host's known threats, including older ones.
+  The S1 token is not written to the run. An older threat can gain indicators
+  after a VM restore without producing a new threat record, so a zero threat
+  count is not proof that S1 saw no activity. An event associated with an old
+  threat still needs its process and command details checked before attributing
+  it to a specific ability. Explore process visibility is separate from a new
+  threat alert. The correlation files first match a CALDERA step to Explore
+  events using the host, UTC execution interval, and a distinctive
+  command/artifact or PID. A matched process creation then anchors its child
+  processes and their events, including indicators. A file event alone never
+  anchors the whole Sandcat process tree. Network URL, DNS, destination, task,
+  and registry fields can help match distinctive ability artifacts. The JSON
+  gives event IDs, source indices, timestamps, and match reasons; the CSV lists
+  specific indicator event IDs and descendant event counts. A linked, specific behavioral indicator is
+  `s1_specific_indicator_observed`. Common Remote Memory Allocation/Free
+  events are `s1_generic_indicator_only`; they are not counted as a distinct
+  detection. Process visibility without an indicator is `s1_process_observed`.
+  An unlinked indicator in a step's time window is `ambiguous`; routine events
+  overlapping in time are not attributed to that step. A missing match means no linked evidence
+  in this limited export, not that S1 failed to detect the ability. These
+  categories are leads for review, not final per-ability detection scores.
+  The aggregate S1 Threat Indicators list has no per-indicator timestamps.
+  To rebuild correlation from saved files without contacting CALDERA or S1:
+
+  ```powershell
+  $run = Get-ChildItem .\runs -Directory | Where-Object Name -Like 's1-*' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+  python .\correlate_s1.py --run $run.FullName
+  ```
+  The first rebuild preserves the previous correlation as
+  `s1-ability-correlation.before-process-tree.json` and `.csv` in the run
+  folder. Rebuilding does not rerun the operation or query S1. It can improve
+  attribution, but an Explore process event remains visibility rather than
+  an S1 detection without a linked specific indicator or threat.
 - **Rebuild the static report:** `python build_dashboard.py` writes `dashboard/index.html` (a
   self-contained, air-gapped page), a combined CSV and an ATT&CK Navigator layer.
 
