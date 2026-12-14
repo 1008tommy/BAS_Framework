@@ -277,6 +277,19 @@ class MergeResultsTests(unittest.TestCase):
             reader = csv.DictReader(handle)
             return reader.fieldnames, list(reader)
 
+    def test_combined_run_keeps_results_csv_without_duplicate_s1_csv(self):
+        (self.run / "caldera-report.json").write_text("{}", encoding="utf-8")
+        (self.run / "s1-explore-events.json").write_text(
+            json.dumps({"threat_ids_scanned": []}), encoding="utf-8")
+        duplicate = self.run / "s1-ability-correlation.csv"
+        duplicate.write_text("old duplicate", encoding="utf-8")
+        with patch("collection.correlate_s1.correlate", return_value=self.correlation):
+            write_results(self.run)
+        self.assertTrue(self.csv_path.is_file())
+        self.assertTrue((self.run / "s1-ability-correlation.json").is_file())
+        self.assertFalse(duplicate.exists())
+        self.assertEqual(self.rows()[1][0]["s1_outcome"], "generic_detection")
+
     def test_join_is_by_link_id_and_refresh_is_idempotent(self):
         merge_run_csv(self.run, self.correlation)
         header, rows = self.rows()

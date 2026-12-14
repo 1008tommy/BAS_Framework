@@ -157,11 +157,12 @@ def collect(args):
             mark_s1_not_collected(run_dir, "skipped_unreachable")
         print(f"{host}: Wazuh {row['wazuh']}; S1 {row['s1']}")
 
-    summary_path = runs / f"{stamp}-{operation_id[:8]}-collection-summary.json"
-    with summary_path.open("x", encoding="utf-8") as output:
-        json.dump(summary, output, indent=2)
-    print("Collection summary:", summary_path)
     statuses = [row[source] for row in summary["hosts"] for source in ("wazuh", "s1")]
+    if any(status != "success" for status in statuses):
+        summary_path = runs / f"{stamp}-{operation_id[:8]}-collection-summary.json"
+        with summary_path.open("x", encoding="utf-8") as output:
+            json.dump(summary, output, indent=2)
+        print("Collection summary:", summary_path)
     return 0 if "success" in statuses and "failed" not in statuses else 1
 
 

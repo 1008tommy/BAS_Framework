@@ -72,15 +72,18 @@ class CollectControlsTests(unittest.TestCase):
               patch.object(collect_controls, "reachable", side_effect=availability),
               patch.object(collect_controls, "command", side_effect=fake_command)):
             result = collect_controls.collect(self.args)
-        summary_file = next((self.root / "runs").glob("*collection-summary.json"))
-        return result, calls, json.loads(summary_file.read_text(encoding="utf-8"))["hosts"][0]
+        summary_files = list((self.root / "runs").glob("*collection-summary.json"))
+        row = json.loads(summary_files[0].read_text(encoding="utf-8"))["hosts"][0] if summary_files else None
+        return result, calls, row
 
     def test_both_collectors_use_same_run(self):
         result, calls, row = self.run_case([True, True], {})
         self.assertEqual(result, 0)
         self.assertEqual([call[0] for call in calls], ["collect-wazuh", "collect-s1"])
-        self.assertEqual(row["wazuh_run"], row["s1_run"])
+        self.assertIsNone(row)
         self.assertIn("--run", calls[1][1])
+        self.assertEqual(calls[0][1][calls[0][1].index("--out") + 1],
+                         calls[1][1][calls[1][1].index("--run") + 1])
         self.assertEqual(calls[0][2]["BAS_CALDERA_KEY"], "red-secret")
         self.assertEqual(calls[1][2]["BAS_S1_API_TOKEN"], "s1-secret")
 

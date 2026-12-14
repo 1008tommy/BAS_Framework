@@ -428,6 +428,12 @@ def write_results(run_dir):
     temp.replace(destination)
     csv_path = run_dir / "s1-ability-correlation.csv"
     csv_backup = run_dir / "s1-ability-correlation.before-process-tree.csv"
+    if (run_dir / "results" / "results.csv").is_file():
+        merge_run_csv(run_dir, output)
+        csv_path.unlink(missing_ok=True)
+        csv_backup.unlink(missing_ok=True)
+        print(f"Linked {len(output['results'])} CALDERA step(s) to S1 Explore: {destination}")
+        return output
     if csv_path.exists() and not csv_backup.exists():
         csv_backup.write_bytes(csv_path.read_bytes())
     temp_csv = csv_path.with_suffix(".csv.tmp")
@@ -458,8 +464,6 @@ def write_results(run_dir):
                              row["best_command_similarity"] if row["best_command_similarity"] is not None else ""))
     temp_csv.replace(csv_path)
     print(f"Linked {len(output['results'])} CALDERA step(s) to S1 Explore: {destination}")
-    if (run_dir / "results" / "results.csv").is_file():
-        merge_run_csv(run_dir, output)
     return output
 
 

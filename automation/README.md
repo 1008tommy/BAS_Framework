@@ -80,12 +80,13 @@ Prerequisites in the lab: Caldera running in tmux, the scenario bundle installed
   from CALDERA. A manager that responds but fails authentication or collection is marked `failed`,
   not skipped. For a multi-host operation use `--host SCRANTON` to limit collection. The command
   writes `runs/*-collection-summary.json` with each host's status, folder path, and S1 evidence
-  scope; a failed
+  scope when a control fails or is skipped; a failed
   collection or two unavailable managers produce a nonzero exit code. A reachability check only
   checks the manager's network port, so inspect the saved collection status too.
   When both collectors succeed, `results/results.csv` contains the original Wazuh columns plus
   S1 assessment, evidence IDs, threat-story coverage, and agent observation for each CALDERA
   link ID. Rerunning S1 collection refreshes its columns in that CSV in place.
+  A successful combined run keeps this CSV and does not create a duplicate S1 CSV or collection summary.
   If S1 is unreachable during a combined run, its CSV assessment is `not_collected`.
   An S1-only run keeps its separate `s1-ability-correlation.csv`.
 - **Collect SentinelOne without Wazuh:**
