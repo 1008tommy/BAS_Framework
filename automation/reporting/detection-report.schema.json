@@ -1,0 +1,590 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:uuid:f48af64d-d458-49f2-a5d5-813cefa97268",
+  "title": "Unified detection report, v1 draft 1",
+  "type": "object",
+  "description": "Detection reporting only. One revision of one evaluation, with one or more operations. See README.md for integrity constraints.",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "data_kind",
+    "evaluation_id",
+    "evaluation_name",
+    "revision",
+    "generated_at_utc",
+    "controls",
+    "activities",
+    "sources",
+    "evidence"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0.0-draft.1"
+    },
+    "data_kind": {
+      "type": "string",
+      "enum": [
+        "synthetic",
+        "observed"
+      ]
+    },
+    "evaluation_id": {
+      "$ref": "#/$defs/id"
+    },
+    "evaluation_name": {
+      "$ref": "#/$defs/label"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "generated_at_utc": {
+      "$ref": "#/$defs/timestamp"
+    },
+    "controls": {
+      "type": "object",
+      "description": "Stable control ID mapped to its display name.",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "#/$defs/id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/label"
+      }
+    },
+    "activities": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/activity"
+      }
+    },
+    "sources": {
+      "type": "object",
+      "description": "Artifact identifiers mapped to checksums and capture times.",
+      "minProperties": 0,
+      "propertyNames": {
+        "$ref": "#/$defs/id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/source"
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "description": "Stable local references to source records.",
+      "minProperties": 0,
+      "propertyNames": {
+        "$ref": "#/$defs/id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/evidence"
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]*$",
+      "description": "Opaque text identifier. Keep leading zeros and letter case."
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$",
+      "description": "UTC timestamp ending in Z. Up to six fractional digits."
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 180,
+      "pattern": "\\S",
+      "description": "Short display name."
+    },
+    "refs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/id"
+      },
+      "uniqueItems": true
+    },
+    "source": {
+      "type": "object",
+      "description": "A source artifact. Retain the original privately. Hash its original bytes.",
+      "additionalProperties": false,
+      "required": [
+        "file_name",
+        "sha256",
+        "captured_at_utc"
+      ],
+      "properties": {
+        "file_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._ -]*$",
+          "description": "Private file alias or basename. No absolute path."
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "captured_at_utc": {
+          "$ref": "#/$defs/timestamp"
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "description": "Reference to one source record. Activity evidence has no control owner.",
+      "additionalProperties": false,
+      "required": [
+        "source_id",
+        "record_id",
+        "kind",
+        "control_id",
+        "endpoint_id",
+        "recorded_at_utc"
+      ],
+      "properties": {
+        "source_id": {
+          "$ref": "#/$defs/id"
+        },
+        "record_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "\\S",
+          "description": "Opaque, stable record locator in the source."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "activity",
+            "alert",
+            "telemetry",
+            "indicator",
+            "coverage"
+          ]
+        },
+        "control_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "endpoint_id": {
+          "$ref": "#/$defs/id"
+        },
+        "recorded_at_utc": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "activity"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "control_id": {
+                "type": "null"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "control_id": {
+                "$ref": "#/$defs/id"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "result": {
+      "type": "object",
+      "description": "One reviewed observation for one control. A source label never sets an outcome.",
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "alert_coverage",
+        "telemetry_status",
+        "alert_refs",
+        "telemetry_refs",
+        "coverage_refs",
+        "notes"
+      ],
+      "properties": {
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "specific_detection",
+            "generic_detection",
+            "telemetry_only",
+            "no_detection_observed",
+            "not_assessable"
+          ]
+        },
+        "alert_coverage": {
+          "type": "string",
+          "enum": [
+            "complete",
+            "partial",
+            "unavailable",
+            "unknown"
+          ]
+        },
+        "telemetry_status": {
+          "type": "string",
+          "enum": [
+            "observed",
+            "not_observed",
+            "unknown"
+          ]
+        },
+        "alert_refs": {
+          "$ref": "#/$defs/refs"
+        },
+        "telemetry_refs": {
+          "$ref": "#/$defs/refs"
+        },
+        "coverage_refs": {
+          "$ref": "#/$defs/refs"
+        },
+        "source_label": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/label"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "pattern": "\\S",
+          "description": "Describe the reviewed evidence and the reason for the outcome. Omit raw log text."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "outcome"
+            ],
+            "properties": {
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "specific_detection",
+                  "generic_detection"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "alert_refs": {
+                "minItems": 1
+              },
+              "alert_coverage": {
+                "type": "string",
+                "enum": [
+                  "complete",
+                  "partial"
+                ]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "alert_refs": {
+                "maxItems": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "outcome"
+            ],
+            "properties": {
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "telemetry_only",
+                  "no_detection_observed"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "alert_coverage": {
+                "const": "complete"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "outcome"
+            ],
+            "properties": {
+              "outcome": {
+                "const": "telemetry_only"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "telemetry_status": {
+                "const": "observed"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "outcome"
+            ],
+            "properties": {
+              "outcome": {
+                "const": "no_detection_observed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "telemetry_status": {
+                "const": "not_observed"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "telemetry_status"
+            ],
+            "properties": {
+              "telemetry_status": {
+                "const": "observed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "telemetry_refs": {
+                "minItems": 1
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "telemetry_refs": {
+                "maxItems": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "alert_coverage"
+            ],
+            "properties": {
+              "alert_coverage": {
+                "type": "string",
+                "enum": [
+                  "complete",
+                  "partial",
+                  "unavailable"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "coverage_refs": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "activity": {
+      "type": "object",
+      "description": "A reviewed activity shared by controls. Its step ID is local to one operation and endpoint.",
+      "additionalProperties": false,
+      "required": [
+        "scenario_id",
+        "scenario_name",
+        "operation_id",
+        "endpoint_id",
+        "step_id",
+        "step_name",
+        "category",
+        "technique_ids",
+        "window_start_utc",
+        "window_end_utc",
+        "activity_at_utc",
+        "activity_status",
+        "activity_refs",
+        "results"
+      ],
+      "properties": {
+        "scenario_id": {
+          "$ref": "#/$defs/id"
+        },
+        "scenario_name": {
+          "$ref": "#/$defs/label"
+        },
+        "operation_id": {
+          "$ref": "#/$defs/id"
+        },
+        "endpoint_id": {
+          "$ref": "#/$defs/id"
+        },
+        "step_id": {
+          "$ref": "#/$defs/id"
+        },
+        "step_name": {
+          "$ref": "#/$defs/label"
+        },
+        "category": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/label"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "technique_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^T[0-9]{4}(\\.[0-9]{3})?$"
+          },
+          "description": "Optional classification metadata from the reference record. Use [] when absent."
+        },
+        "window_start_utc": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "window_end_utc": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "activity_at_utc": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "activity_status": {
+          "type": "string",
+          "enum": [
+            "verified",
+            "unverified",
+            "unknown"
+          ]
+        },
+        "activity_refs": {
+          "$ref": "#/$defs/refs"
+        },
+        "results": {
+          "type": "object",
+          "description": "One entry per declared control, including unavailable controls.",
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "#/$defs/id"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/result"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "activity_status"
+            ],
+            "properties": {
+              "activity_status": {
+                "const": "verified"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "activity_refs": {
+                "minItems": 1
+              },
+              "activity_at_utc": {
+                "$ref": "#/$defs/timestamp"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "results": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "outcome": {
+                      "not": {
+                        "type": "string",
+                        "enum": [
+                          "telemetry_only",
+                          "no_detection_observed"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

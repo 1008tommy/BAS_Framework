@@ -1,12 +1,23 @@
-# WazuhAutomation
+# BAS Framework
 
-This repository contains [CALDERA lab scenarios](Scenarios/README.md), a [portable scenario bundle](Scenarios/portable/README.md), and [scripts for collecting CALDERA and Wazuh detection evidence](caldera-wazuh-automatic-collection/automatic-collection/README.md).
+This repository contains [CALDERA lab scenarios](Scenarios/README.md), a [portable scenario bundle](Scenarios/portable/README.md), and the [Wazuh and SentinelOne evaluation automation](automation/README.md).
+
+## Local collection and dashboard
+
+From PowerShell, open `C:\Users\darre\Documents\BASFramework\automation` and run:
+
+```powershell
+python .\bas.py collect --operation <operation-ID>
+python .\bas.py build-dashboard
+```
+
+Open `automation\dashboard\index.html` to view the generated report. See the [automation guide](automation/README.md) for configuration and other commands.
 
 ## APT29 isolated lab setup
 
 The [APT29 isolated lab setup guide](docs/apt29-isolated-lab-setup.md) records the two-host network, VM addresses, Windows domain, built-in Sysmon/Wazuh collection checks, snapshot procedure, and remaining APT29 prerequisites. The installation notes below also document the earlier five-scenario lab.
 
-The [APT29 Scenario 1 portability bundle](Scenarios/apt29-s1-portable/README.md) contains four ordered adversary stages, the lab-created abilities, a shareable fact-source example, and tools for exporting the eight required payloads. Its definitions and source-lab payload archive have passed local checks. Installation and execution on a clean CALDERA server are the remaining validation steps; the private payload archive and real account passwords are not included in Git.
+The [APT29 Scenario 1 portability bundle](Scenarios/portable/README.md#apt29-scenario-1) contains four ordered adversary stages, the lab-created abilities, a shareable fact-source example, and tools for exporting the eight required payloads. Its definitions and source-lab payload archive have passed local checks. Installation and execution on a clean CALDERA server are the remaining validation steps; the private payload archive and real account passwords are not included in Git.
 
 ## CALDERA 5.3.0 lab installation
 

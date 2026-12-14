@@ -1,0 +1,514 @@
+"""Focused checks for dashboard launch and runner failure reporting."""
+import argparse
+import copy
+import shutil
+import subprocess
+import io
+import hashlib
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import reporting
+import reporting.build_dashboard as build_dashboard
+import collection.run_scenario as run_scenario
+import reporting.serve_dashboard as serve_dashboard
+
+
+class RunnerFlowTests(unittest.TestCase):
+    def run_with(self, operation_result, collector_code, builder_code=0):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "config.json"
+            config.write_text(json.dumps({
+                "caldera_url": "http://lab:8888", "windows_host": "WIN11-TEST01",
+            }), encoding="utf-8")
+            args = argparse.Namespace(
+                config=config,
+                specs=[run_scenario.HERE / "scenarios" / "discovery.json"],
+                collect=True,
+            )
+            with patch.dict(os.environ, {"BAS_CALDERA_KEY": "synthetic-test-key"}), \
+                 patch.object(run_scenario, "Caldera") as caldera, \
+                 patch.object(run_scenario, "check_target"), \
+                 patch.object(run_scenario, "run_one", return_value=operation_result), \
+                 patch.object(run_scenario.subprocess, "run", side_effect=[
+                     SimpleNamespace(returncode=collector_code),
+                     SimpleNamespace(returncode=builder_code),
+                 ]) as child:
+                caldera.return_value.health.return_value = True
+                with self.assertRaises(ValueError) as raised:
+                    run_scenario.run(args)
+                return str(raised.exception), child.call_args_list
+
+    def test_collection_failure_is_visible_and_dashboard_is_not_rebuilt(self):
+        message, calls = self.run_with(("op-id", "finished", True), 1)
+        self.assertIn("collection and scoring failed", message)
+        self.assertEqual(len(calls), 1)
+
+    def test_failed_cleanup_is_visible_even_when_collection_succeeds(self):
+        message, calls = self.run_with(("op-id", "finished", False), 0)
+        self.assertIn("cleanup failed", message)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0].kwargs["cwd"], str(run_scenario.HERE))
+
+    def test_dashboard_rebuild_failure_is_visible(self):
+        message, _ = self.run_with(("op-id", "finished", True), 0, 1)
+        self.assertIn("dashboard rebuild failed", message)
+
+    def test_thief_source_is_resolved_by_name_when_bundle_id_differs(self):
+        spec = run_scenario.load_spec(run_scenario.HERE / "scenarios" / "thief-lab.json")
+        client = Mock()
+        client.get.return_value = [
+            {"id": "basic-id", "name": "basic", "facts": [
+                {"trait": "file.sensitive.extension", "value": "png"}]},
+            {"id": "installed-thief-id", "name": "Thief-Lab", "facts": [
+                {"trait": "file.sensitive.extension", "value": "txt"}]},
+        ]
+        self.assertEqual(run_scenario.resolve_source(client, spec), "installed-thief-id")
+
+    def test_caldera_basic_fallback_is_reported_as_an_error(self):
+        spec = run_scenario.load_spec(run_scenario.HERE / "scenarios" / "thief-lab.json")
+        client = Mock()
+        client.adversary.return_value = {"name": "Thief-Lab"}
+        client.planner_id.return_value = "atomic-id"
+        client.get.return_value = [{"id": "installed-thief-id", "name": "Thief-Lab", "facts": [
+            {"trait": "file.sensitive.extension", "value": "txt"}]}]
+        client.create_operation.return_value = {"id": "operation-id", "source": {"id": "basic-id", "name": "basic"}}
+        with self.assertRaisesRegex(ValueError, "selected fact source 'basic'"):
+            run_scenario.run_one(client, spec, "red", "WIN11-TEST01", {})
+
+    def test_finished_state_waits_for_cleanup_and_report_finish(self):
+        client = Mock()
+        client.operation.return_value = {"state": "finished"}
+        client.operation_report.side_effect = [{"finish": None}, {"finish": "2026-11-11T07:42:00Z"}]
+        _, state = run_scenario.wait_for_operation(client, "operation-id", 60, poll=0,
+                                                    sleeper=lambda _: None)
+        self.assertEqual(state, "finished")
+        self.assertEqual(client.operation_report.call_count, 2)
+
+    def test_open_report_times_out_without_claiming_cleanup_failure(self):
+        client = Mock()
+        client.operation.return_value = {"state": "finished"}
+        client.operation_report.return_value = {"finish": None}
+        with self.assertRaisesRegex(TimeoutError, "not fully closed"):
+            run_scenario.wait_for_operation(client, "operation-id", 0)
+
+
+class DashboardLaunchTests(unittest.TestCase):
+    def request(self):
+        body = b'{"scenario":"discovery"}'
+        handler = object.__new__(serve_dashboard.Handler)
+        handler.path = "/api/launch"
+        handler.headers = {"Content-Length": str(len(body))}
+        handler.rfile = io.BytesIO(body)
+        responses = []
+        handler._send = lambda code, payload, ctype="application/json": responses.append((code, payload))
+        return handler, responses
+
+    def test_missing_config_is_reported_before_launch(self):
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(serve_dashboard, "CONFIG", Path(directory) / "config.json"), \
+             patch.object(serve_dashboard, "valid_scenarios", return_value={"discovery"}):
+            handler, responses = self.request()
+            handler.do_POST()
+        self.assertEqual(responses[0][0], 503)
+
+    def test_second_scenario_cannot_start_during_active_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "config.json").write_text("{}", encoding="utf-8")
+            with patch.object(serve_dashboard, "CONFIG", Path(directory) / "config.json"), \
+                 patch.object(serve_dashboard, "valid_scenarios", return_value={"discovery"}), \
+                 patch.dict(serve_dashboard.JOBS, {"first": {"state": "running"}}, clear=True):
+                handler, responses = self.request()
+                handler.do_POST()
+                self.assertEqual(responses[0][0], 409)
+                self.assertEqual(json.loads(responses[0][1])["job"], "first")
+                self.assertEqual(set(serve_dashboard.JOBS), {"first"})
+
+    def test_page_reconnects_to_a_running_job(self):
+        with patch.dict(serve_dashboard.JOBS, {"first": {"state": "running"}}, clear=True):
+            page = serve_dashboard.render_page()
+        self.assertIn(b'"active_job": "first"', page)
+
+    def test_runner_receives_selected_config_path(self):
+        selected = Path("C:/external/config.json")
+        process = SimpleNamespace(stdout=iter(["finished\n"]), returncode=0)
+        process.wait = lambda: None
+        with patch.object(serve_dashboard, "CONFIG", selected), \
+             patch.dict(serve_dashboard.JOBS, {"job": {"state": "running", "log": []}}, clear=True), \
+             patch.object(serve_dashboard.subprocess, "Popen", return_value=process) as child:
+            serve_dashboard.run_job("job", "discovery")
+            command = child.call_args.args[0]
+            self.assertEqual(command[command.index("--config") + 1], str(selected))
+            self.assertEqual(serve_dashboard.JOBS["job"]["state"], "done")
+
+    def test_launch_creates_trackable_job(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "config.json").write_text("{}", encoding="utf-8")
+            with patch.object(serve_dashboard, "CONFIG", Path(directory) / "config.json"), \
+                 patch.object(serve_dashboard, "valid_scenarios", return_value={"discovery"}), \
+                 patch.dict(serve_dashboard.JOBS, {}, clear=True), \
+                 patch.object(serve_dashboard.threading, "Thread") as worker:
+                handler, responses = self.request()
+                handler.do_POST()
+                self.assertEqual(responses[0][0], 200)
+                job = json.loads(responses[0][1])["job"]
+                self.assertEqual(serve_dashboard.JOBS[job]["state"], "running")
+                worker.return_value.start.assert_called_once()
+
+
+
+class CompareRunsTests(unittest.TestCase):
+    specs = [{"scenario": "file-delivery", "name": "File Delivery and Execution Lab"},
+             {"scenario": "discovery", "name": "Discovery"}]
+
+    def run_data(self, day, operation, name="file-delivery", complete=True):
+        stamp = f"202611{day:02}T120000Z"
+        when = f"2026-11-{day:02}T12:00:00Z"
+        rows = [{"operation_name": f"{name}-{stamp}", "run_utc": when, "host": "TEST-PC",
+                 "execution": "reported_success", "ability_id": ability, "ability_name": ability,
+                 "technique_id": technique, "outcome": outcome, "rule_ids": rule}
+                for ability, technique, outcome, rule in [
+                    ("File creation", "T1105", "detected_unlabelled" if day == 1 else "telemetry_only",
+                     "100" if day == 1 else ""),
+                    ("Execution", "T1059.001", "telemetry_only", "")]]
+        return {"run_id": f"{stamp}-{operation}", "meta": {"operation_id": operation,
+                "collection_complete": complete, "archive_collection_status": "success"},
+                "result": {"results": rows}}
+
+    def test_known_scenario_and_execution_identity(self):
+        r = self.run_data(1, "a")
+        r["run_id"] = "recollected-later"
+        info = build_dashboard.comparison_metadata(r, self.specs)
+        self.assertEqual(("file-delivery", "a", ["test-pc"], "2026-11-01"),
+                         (info["compare_scenario"], info["operation_id"], info["hosts"], info["execution_time"][:10]))
+        for step in r["result"]["results"]:
+            step["operation_name"] = "file-delivery-unrelated"
+        self.assertIsNone(build_dashboard.comparison_metadata(r, self.specs)["compare_scenario"])
+
+    def test_saved_cleanup_is_not_a_scored_repeat_of_the_same_ability(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "run"
+            (root / "results").mkdir(parents=True)
+            original = self.run_data(1, "opA")["result"]["results"][0]
+            rows = [dict(original, link_id=lid) for lid in ["stage", "reset"]]
+            (root / "results/results.json").write_text(json.dumps({"results": rows}))
+            (root / "run-metadata.json").write_text(json.dumps({"cleanup_link_ids": ["reset", "old"]}))
+            (root / "caldera-links.json").write_text(json.dumps([
+                {"id": "stage", "status": 0, "cleanup": 0},
+                {"id": "reset", "status": 1, "cleanup": 1, "ability": {"name": "Stage file"}},
+                {"id": "reset2", "status": 0, "cleanup": True}]))
+            data = build_dashboard.build_data(build_dashboard.load_runs(folder), self.specs)
+            self.assertEqual([row["link_id"] for row in data["rows"]], ["stage"])
+            cleanup = data["runs"][0]["cleanup"]
+            self.assertEqual({s["id"]: s["status"] for s in cleanup["steps"]},
+                             {"reset": "1", "old": None, "reset2": "0"})
+            for filename in ["caldera-links.json", "run-metadata.json"]:
+                (root / filename).unlink()
+            self.assertEqual(build_dashboard.load_runs(folder)[0]["cleanup"], {"recorded": False, "steps": []})
+
+    def test_report_and_kpis_use_selected_run_evidence(self):
+        if not shutil.which("node") or subprocess.run(
+                ["node", "-e", "require.resolve('jsdom')"], capture_output=True).returncode:
+            self.skipTest("Install jsdom for the optional offline report interaction test")
+        run = self.run_data(1, "opA", complete=False)
+        run["cleanup"] = {"recorded": True, "steps": [
+            {"id": "reset", "name": "Stage file", "status": "0"},
+            {"id": "retry", "name": None, "status": "1"},
+            {"id": "old", "name": None, "status": None}]}
+        rows = run["result"]["results"]
+        rows[0].update(ability_name="Upload", technique_id="T1041", technique_match="different",
+                       alert_mitre_ids="T1070.004", evidence=[{"rule_id": "100",
+                       "rule_description": "File deleted <img src=x>", "rule_mitre_ids": ["T1070.004"]},
+                       {"rule_id": "999", "rule_description": "Ambiguous candidate", "ambiguous": True}])
+        for kind in ["exact", "related", "none"]:
+            rows.append(dict(rows[0], ability_name=kind, technique_match=kind, outcome=(
+                "detected_unlabelled" if kind == "none" else "detected_labelled")))
+        other = self.run_data(2, "opB")
+        specs = [dict(self.specs[0], evaluation_objective="Review test evidence.")]
+        data = build_dashboard.build_data([run, other], specs)
+        script = r"""
+const assert = require("node:assert/strict"), {JSDOM} = require("jsdom");
+const {window:w} = new JSDOM(require("fs").readFileSync(0,"utf8"), {runScripts:"dangerously", pretendToBeVisual:true});
+const get = id => w.document.getElementById(id);
+assert.equal(get("dlReport").disabled,true);
+get("fRun").value="20261101T120000Z-opA"; get("fRun").dispatchEvent(new w.Event("change"));
+const counts = [...get("kpis").children].map(t => t.querySelector(".n").firstChild.textContent);
+assert.deepEqual(counts.slice(0,4),["5","4","1","1"]);
+get("search").value="Upload";get("search").dispatchEvent(new w.Event("input"));
+assert.equal(get("tbody").querySelectorAll("tr.row").length,1);
+let file;
+w.download = (name,html,type) => {file={name,html,type};};
+get("dlReport").click();
+assert.match(file.name,/opA\.html$/);
+const doc = new JSDOM(file.html).window.document;
+assert.equal(doc.querySelectorAll("tbody tr").length,5);
+assert.equal(doc.querySelectorAll("script,img").length,0);
+assert.doesNotMatch(doc.body.textContent,/opB|Ambiguous candidate/);
+assert.match(doc.body.textContent,/Review test evidence/);
+assert.match(doc.body.textContent,/collection completeness not confirmed/);
+const reset = get("cleanupStatus").textContent;
+assert.match(reset,/Reported success/);
+assert.match(reset,/status 1 — review required/);
+assert.match(reset,/Status unavailable/);
+assert.ok(doc.body.textContent.includes(reset));
+const line = doc.querySelector("tbody tr").textContent;
+assert.match(line,/Rule 100: File deleted <img src=x>/);
+assert.match(line,/Different tag.*does not confirm the tested behaviour/);
+assert.match(doc.body.textContent,/Related tag \(parent or sub-technique\)/);
+assert.match(doc.body.textContent,/No tag\./);
+assert.match(doc.body.textContent,/No matched alert|Logged without a matched alert/);
+w.close();
+"""
+        subprocess.run(["node", "-e", script], input=build_dashboard.render_html(data), text=True, check=True)
+
+    def test_results_filters_follow_run_and_scenario_in_both_directions(self):
+        if not shutil.which("node") or subprocess.run(
+                ["node", "-e", "require.resolve('jsdom')"], capture_output=True).returncode:
+            self.skipTest("Install jsdom for the optional dashboard interaction test")
+        runs = [self.run_data(1, "one"), self.run_data(2, "two"), self.run_data(3, "three", name="discovery")]
+        specs = [dict(self.specs[0], adversary_id="profile-a"), dict(self.specs[1], adversary_id="profile-b")]
+        # Manual and automatically named executions of the same profile must share an option.
+        runs[0]["profile"] = {"adversary_id": "profile-a"}
+        for row in runs[0]["result"]["results"]:
+            row["operation_name"] = "Test"
+        for row in runs[2]["result"]["results"]:
+            row.update(technique_id="T1057", tactic="discovery")
+        data = build_dashboard.build_data(runs, specs)
+        script = r"""
+const assert=require("node:assert/strict"), {JSDOM}=require("jsdom");
+const {window:w}=new JSDOM(require("fs").readFileSync(0,"utf8"),{runScripts:"dangerously",pretendToBeVisual:true});
+const get=id=>w.document.getElementById(id), opts=id=>Array.from(get(id).options,o=>o.value);
+const pick=(id,value)=>{get(id).value=value;assert.equal(get(id).value,value);get(id).dispatchEvent(new w.Event("change"));};
+const count=()=>get("tbody").querySelectorAll("tr.row").length;
+const [all,a,b,c]=opts("fRun"), delivery="scenario:file-delivery", discovery="scenario:discovery";
+assert.deepEqual(new Set(opts("fScenario")),new Set(["",delivery,discovery]));
+pick("fRun",a);
+assert.equal(get("fScenario").value,delivery);assert.deepEqual(opts("fRun"),["",a,b,c]);assert.equal(count(),2);
+assert.deepEqual(new Set(opts("fScenario")),new Set(["",delivery,discovery]));
+pick("fRun",c);assert.equal(get("fScenario").value,discovery);assert.equal(get("fRun").value,c);
+assert.deepEqual(opts("fRun"),["",a,b,c]);assert.equal(count(),2);
+assert.ok(get("tbody").querySelector("tr.row").textContent.includes("T1057"));
+pick("fRun",b);assert.equal(get("fScenario").value,delivery);
+pick("fRun","");assert.equal(get("fScenario").value,delivery);assert.equal(count(),4);
+assert.equal(get("health").children.length,2);
+pick("fTechnique","T1105");assert.equal(count(),2);
+pick("fScenario",discovery);
+assert.deepEqual(opts("fRun"),["",c]);assert.equal(get("fTechnique").value,"");assert.equal(count(),2);
+pick("fRun",c);assert.deepEqual(opts("fRun"),["",a,b,c]);assert.equal(get("fRun").value,c);
+assert.deepEqual(new Set(opts("fScenario")),new Set(["",delivery,discovery]));
+pick("fScenario",delivery);assert.equal(get("fRun").value,"");assert.equal(count(),4);
+assert.deepEqual(opts("fRun"),["",a,b]);
+pick("fRun",b);pick("fScenario","");assert.deepEqual(opts("fRun"),["",a,b,c]);assert.equal(count(),6);
+pick("fRun",c);pick("fTactic","discovery");pick("fOutcome","telemetry_only");
+get("clearFilters").click();
+for(const id of ["fScenario","fRun","fTactic","fTechnique","fOutcome"]) assert.equal(get(id).value,"");
+assert.deepEqual(opts("fRun"),["",a,b,c]);assert.equal(count(),6);w.close();
+"""
+        subprocess.run(["node", "-e", script], input=build_dashboard.render_html(data), text=True, check=True)
+
+    def test_offline_compare_controls(self):
+        # Optional: Node with jsdom exercises the actual embedded dashboard script offline.
+        if not shutil.which("node") or subprocess.run(
+                ["node", "-e", "require.resolve('jsdom')"], capture_output=True).returncode:
+            self.skipTest("Install jsdom for the optional offline dashboard interaction test")
+        runs = [self.run_data(1, "opA"), self.run_data(2, "opB"), self.run_data(3, "opC", complete=False),
+                self.run_data(4, "only", name="discovery")]
+        recollected = copy.deepcopy(runs[0])
+        recollected["run_id"] = "20261105T120000Z-opA"
+        runs.append(recollected)
+        runs[2]["meta"]["windows_host"] = "OTHER-PC"
+        runs[2]["result"]["results"].pop()
+        runs[2]["result"]["results"].append(dict(runs[2]["result"]["results"][0], ability_id="new", ability_name="New step"))
+        data = build_dashboard.build_data(runs, self.specs)
+        script = r"""
+const assert = require("node:assert/strict");
+const {JSDOM, VirtualConsole} = require("jsdom");
+const errors = [], console = new VirtualConsole();
+console.on("jsdomError", err => errors.push(err.message));
+const {window} = new JSDOM(require("node:fs").readFileSync(0,"utf8"), {
+  pretendToBeVisual:true, runScripts:"dangerously", url:"file:///saved/index.html#compare", virtualConsole:console});
+const get = id => window.document.getElementById(id);
+const pick = (id,v) => {const s = get(id); s.value=v; assert.equal(s.value,v); s.onchange();};
+assert.deepEqual(errors, []);
+assert.ok(get("view-compare").classList.contains("on"));
+assert.equal(get("cmpBase").options.length, 2);
+pick("cmpBase","20261105T120000Z-opA");
+pick("cmpLater","20261102T120000Z-opB");
+const changes = () => [...get("cmpBody").rows].map(r => r.lastElementChild.textContent);
+assert.deepEqual(changes(), ["Matched alert → Telemetry only","Same evidence category"]);
+pick("cmpLater","20261103T120000Z-opC");
+assert.match(get("cmpNotice").textContent,/Endpoint differs/);
+assert.match(get("cmpNotice").textContent,/collection completeness not confirmed/);
+assert.deepEqual(changes(), ["Comparison limited","Only in baseline","Only in later run"]);
+pick("cmpScenario","discovery");
+assert.ok(get("cmpLater").disabled && get("cmpPanel").hidden);
+assert.deepEqual(errors, []);
+window.close();
+"""
+        subprocess.run(["node", "-e", script], input=build_dashboard.render_html(data), text=True, check=True)
+
+
+class ControlReportTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def write(self, run, source, content):
+        path = self.root / run / reporting.FILES[source]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = content if isinstance(content, bytes) else json.dumps(content).encode("utf-8-sig")
+        path.write_bytes(data)
+        return hashlib.sha256(data).hexdigest()
+
+    def test_shared_outcomes_join_only_matching_run_and_link(self):
+        self.write("same", "wazuh", {"results": [{"link_id": "step-1", "host": "Office",
+            "outcome": "detected_unlabelled", "ability_name": "Test ability"}]})
+        self.write("same", "s1", {"operation_id": "op-1", "windows_host": "Office",
+            "results": [{"link_id": "step-1", "s1_assessment": "s1_specific_indicator_observed",
+                         "matched_specific_indicators": ["Service Create"],
+                         "matched_events": [{"event_id": "event-1", "raw": "PRIVATE-RAW"}]}]})
+        (self.root / "same" / "run-metadata.json").write_text(
+            json.dumps({"operation_id": "op-1", "windows_host": "Office"}), encoding="utf-8")
+        data = build_dashboard.build_data(build_dashboard.load_runs(self.root), [], runs_dir=self.root)
+        row = data["rows"][0]
+        self.assertEqual((row["wazuh_outcome"], row["s1_outcome"]),
+                         ("generic_detection", "generic_detection"))
+        self.assertEqual(row["s1_evidence_event_ids"], ["event-1"])
+        page = build_dashboard.render_html(data)
+        self.assertIn('"s1_outcome": "generic_detection"', page)
+        self.assertNotIn("PRIVATE-RAW", page)
+
+    def test_separate_folders_never_merge_on_endpoint(self):
+        self.write("first", "wazuh", {"results": [{"host": "Office"}]})
+        original = self.write("second", "s1", {"windows_host": "Office", "results": []})
+        first, second = reporting.catalog(self.root, build_dashboard.load_runs(self.root))
+        self.assertEqual(first["endpoint"], second["endpoint"])
+        self.assertEqual(first["endpoint"], "Office")
+        self.assertIsNone(first["files"]["s1"]["rows"])
+        self.assertEqual(first["files"]["s1"]["status"], "missing")
+        self.assertEqual(second["files"]["wazuh"]["status"], "missing")
+        self.assertEqual(second["files"]["s1"]["rows"], 0)
+        self.assertEqual(second["files"]["s1"]["sha256"], original)
+
+    def test_scenario_names_are_independent_of_endpoints(self):
+        for folder, key, host in (("first", "wazuh", "Office"), ("second", "s1", "Remote")):
+            self.write(folder, key, {"windows_host": host, "results": []})
+            (self.root / folder / "caldera-report.json").write_text(
+                json.dumps({"adversary": {"name": "  Document review  ", "adversary_id": folder}}),
+                encoding="utf-8")
+        entries = reporting.catalog(self.root, build_dashboard.load_runs(self.root))
+        self.assertEqual([r["scenario_name"] for r in entries], ["Document review"] * 2)
+        self.assertEqual([r["endpoint"] for r in entries], ["Office", "Remote"])
+        self.assertEqual([r["run_id"] for r in entries], ["first", "second"])
+
+    def test_missing_profile_uses_saved_names_and_never_guesses_from_endpoint(self):
+        self.write("a", "wazuh", {"results": []})
+        (self.root / "a" / "run-metadata.json").write_text('{"scenario":"Monthly review"}', encoding="utf-8")
+        self.write("b", "s1", {"scenario_name": "Daily review", "results": []})
+        self.write("c-Office", "s1", {"windows_host": "Office", "results": []})
+        entries = reporting.catalog(self.root, build_dashboard.load_runs(self.root))
+        self.assertEqual([r["scenario_name"] for r in entries], ["Monthly review", "Daily review", ""])
+        self.assertEqual(entries[-1]["name"], "c-Office")
+
+    def test_live_index_discovers_new_reports_and_metadata(self):
+        index = reporting.ReportIndex()
+        self.assertEqual(json.loads(index.snapshot(self.root)), [])
+        self.write("a", "wazuh", {"results": [{"step_output": "PRIVATE-OUTPUT"}]})
+        first = index.snapshot(self.root)
+        self.assertIs(index.snapshot(self.root), first)
+        self.assertNotIn(b"PRIVATE-OUTPUT", first)
+        self.assertEqual(json.loads(first)[0]["scenario_name"], "")
+        (self.root / "a" / "run-metadata.json").write_text('{"scenario":"Daily review"}', encoding="utf-8")
+        self.write("a", "s1", {"results": [{}]})
+        self.write("b", "s1", {"scenario_name": "Monthly review", "results": []})
+        current = json.loads(index.snapshot(self.root))
+        self.assertEqual([r["scenario_name"] for r in current], ["Daily review", "Monthly review"])
+        self.assertEqual(current[0]["files"]["s1"]["rows"], 1)
+        self.write("b", "s1", {"scenario_name": "Updated review", "results": [{}, {}]})
+        updated = json.loads(index.snapshot(self.root))
+        self.assertEqual(updated[1]["scenario_name"], "Updated review")
+        self.assertEqual(updated[1]["files"]["s1"]["rows"], 2)
+
+    def test_malformed_files_and_missing_rows(self):
+        self.write("broken", "wazuh", b"{")
+        self.write("broken", "s1", {"results": [None]})
+        self.write("valid", "wazuh", {"results": []})
+        broken, valid = reporting.catalog(self.root, [])
+        self.assertEqual(broken["files"]["wazuh"]["status"], "unreadable")
+        self.assertEqual(broken["files"]["s1"]["status"], "invalid")
+        self.assertEqual(valid["files"]["wazuh"]["status"], "saved")
+
+    def test_inconsistent_sources_and_private_fields(self):
+        self.write("same", "wazuh", {"results": [{"step_output": "PRIVATE-OUTPUT",
+            "archive_evidence": [{"unused": "PRIVATE-ARCHIVE"}],
+            "evidence": [{"command_line": "PRIVATE-COMMAND"}]}]})
+        self.write("same", "s1", {"operation_id": "other", "windows_host": "Office-B",
+            "results": [{"text": "PRIVATE-RAW"}, {}]})
+        (self.root / "same" / "run-metadata.json").write_text(
+            json.dumps({"windows_host": "Office-A", "operation_id": "op"}), encoding="utf-8")
+        data = build_dashboard.build_data(build_dashboard.load_runs(self.root), [], runs_dir=self.root)
+        self.assertEqual(len(data["report_files"][0]["issues"]), 3)
+        self.assertNotIn("PRIVATE-", json.dumps(data["report_files"]))
+        offline = build_dashboard.render_html(data)
+        self.assertNotIn("PRIVATE-", offline)
+        self.assertIn('"archive_count": 1', offline)
+        self.assertEqual(data["rows"][0]["step_output"], "PRIVATE-OUTPUT")
+        self.assertIn('id="view-reports"', build_dashboard.render_html(data, served=True))
+
+    def test_self_contained_view_and_safe_text(self):
+        self.write("local", "s1", {"windows_host": "</script><b>text</b>", "results": []})
+        page = build_dashboard.render_html(build_dashboard.build_data([], [], runs_dir=self.root))
+        self.assertEqual(page.count('data-v="reports"'), 1)
+        self.assertIn('id="view-results"', page)
+        self.assertNotIn("/*__", page)
+        self.assertNotIn("</script><b>text</b>", page)
+        self.assertNotIn('<script src=', page)
+
+    def test_saved_reports_have_only_csv_export(self):
+        data = build_dashboard.build_data([], [], runs_dir=self.root)
+        for served in (False, True):
+            with self.subTest(served=served):
+                page = build_dashboard.render_html(data, served=served)
+                view = page.split('id="view-reports"', 1)[1].split('id="view-compare"', 1)[0]
+                self.assertIn('id="reportExport"', view)
+                self.assertIn('id="reportScenario"', view)
+                self.assertIn('id="reportHost"', view)
+                self.assertNotIn('type="file"', view)
+                for token in ("reportOpen", "reportSchema", "reportHelp", "reportFormat",
+                              "Open report", "Download JSON schema", "detection-report.schema.json"):
+                    self.assertNotIn(token, page)
+
+    @unittest.skipUnless(shutil.which("node"), "Node is optional for the standalone format checks")
+    def test_browser_format(self):
+        fmt = reporting.embed("/*__REPORT_FORMAT__*/")
+        script = fmt + r"""
+const assert = require("node:assert/strict");
+const fmt = reportFormat, now = "2026-01-01T00:00:00Z";
+const result = {outcome:"not_assessable",alert_coverage:"unknown",telemetry_status:"unknown",
+  alert_refs:[],telemetry_refs:[],coverage_refs:[],notes:"No source supplied."};
+const activity = {scenario_id:"a",scenario_name:"Office",operation_id:"op",endpoint_id:"desk",
+  step_id:"001",step_name:"Record",category:null,technique_ids:[],activity_status:"unknown",
+  activity_at_utc:null,window_start_utc:now,window_end_utc:now,activity_refs:[],results:{one:result}};
+const data = {schema_version:"1.0.0-draft.1",data_kind:"synthetic",evaluation_id:"doc",
+  evaluation_name:"Office",revision:1,generated_at_utc:now,controls:{one:"Example"},
+  activities:[activity],sources:{},evidence:{}};
+assert.equal(fmt.validate(data),data);
+assert.equal(fmt.observations(data)[0].step_id,"001");
+assert.deepEqual(fmt.evidenceRows(data,null),[]);
+assert.throws(()=>fmt.parse('{"x":1,"\\u0078":2}'),/duplicate/);
+assert.throws(()=>fmt.validate({...data,activities:[activity,activity]}),/duplicates/);
+assert.throws(()=>fmt.validate({...data,controls:{one:"A",two:"B"}}),/each declared control/);
+assert.throws(()=>fmt.validate({...data,generated_at_utc:"2026-02-30T00:00:00Z"}),/UTC/);
+assert.throws(()=>fmt.validate({...data,activities:[{...activity,activity_refs:["missing"]}]}),/missing evidence/);
+assert.equal(fmt.csv(["name"],[{name:" =1+1"}]),"\ufeffname\r\n' =1+1\r\n");
+"""
+        subprocess.run(["node", "-"], input=script.encode(), check=True, timeout=15)
+
+if __name__ == "__main__":
+    unittest.main()

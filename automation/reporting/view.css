@@ -1,0 +1,61 @@
+/* Reuse the dashboard's panels, navigation, type scale and icons. */
+#view-reports [hidden]{display:none!important}
+#view-reports .kpis{grid-template-columns:repeat(5,minmax(0,1fr))}
+#view-reports .ph{flex-wrap:wrap}
+#view-reports .reportStatus{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 16px}
+#view-reports #reportSync.retry{color:var(--ink2);font-weight:500}
+#view-reports .filters select{max-width:100%;min-width:0}
+#view-reports #reportScenario{max-width:min(100%,350px);text-overflow:ellipsis}
+#view-reports input[type=search]{min-width:0;flex:0 1 270px;max-width:100%}
+#view-reports th{cursor:auto}
+#view-reports td{vertical-align:middle;overflow-wrap:anywhere}
+#view-reports .reportTitle{min-width:174px;max-width:330px}
+#view-reports .reportTitle .small{margin-top:3px}
+#view-reports .reportCount{white-space:nowrap;font-variant-numeric:tabular-nums}
+#view-reports .reportCount .ico{vertical-align:middle;margin-right:6px}
+#view-reports .reportFoot{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:12px 16px;border-top:1px solid var(--line2)}
+#view-reports .reportFoot .btn{padding:4px 10px}
+#view-reports .facts{grid-template-columns:fit-content(32%) minmax(0,1fr);gap:6px 16px;margin:6px 0}
+#view-reports .facts dd,#view-reports .sub{overflow-wrap:anywhere}
+#view-reports .reportFiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:12px;margin-top:12px}
+#view-reports .reportFiles .panel{margin:0;min-width:0;padding:12px 14px}
+#view-reports .reportHash{font:12px/1.55 ui-monospace,"Cascadia Mono",Consolas,monospace;word-break:break-all}
+#view-reports .reportLink{font-size:13px;border:0;cursor:pointer;color:var(--accent-ink);background:none;padding:3px 0;font-weight:500}
+#view-reports .reportLink:hover{text-decoration:underline}
+#view-reports .reportLink[aria-expanded]::after{content:"";display:inline-block;margin:0 4px 3px 9px;border:solid currentColor;border-width:0 1.5px 1.5px 0;width:6px;height:6px;transform:rotate(45deg)}
+#view-reports .reportLink[aria-expanded=true]::after{transform:rotate(225deg);margin-bottom:0}
+#view-reports .reportMessage{color:var(--ink2);font-size:13px;display:flex;align-items:flex-start;gap:8px}
+#view-reports .reportMessage{margin:8px 0}
+#view-reports .reportMessage .ico{margin-top:2px}
+#view-reports tr.det>td{padding:8px 16px 16px}
+#view-reports .reportAction{white-space:nowrap;text-align:right}
+@media(min-width:721px) and (max-width:860px),(min-width:1011px) and (max-width:1180px){
+  #view-reports th,#view-reports tr.row td{padding-left:10px;padding-right:10px}
+  #view-reports tr.row td:nth-child(2){min-width:96px}
+}
+@media(min-width:861px) and (max-width:1100px){
+  #view-reports .kpi{padding:12px 9px}
+  #view-reports .kpi .l{min-height:36px}
+}
+@media(max-width:860px){
+  #view-reports #reportScenario{flex:1 1 100%;max-width:100%}
+  #view-reports .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #view-reports .kpi:last-child{grid-column:1/-1}
+  #view-reports .filters select,#view-reports input[type=search]{flex:1 1 150px}
+}
+@media(max-width:720px),(min-width:861px) and (max-width:1010px){
+  #view-reports .phead{gap:12px}
+  #view-reports .actions .btn{padding:7px 10px}
+  #view-reports .tablewrap{overflow:visible}
+  #view-reports table,#view-reports tbody,#view-reports tbody tr{display:block}
+  #view-reports thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  #view-reports tr.row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:9px 14px;border-top:1px solid var(--line2);padding:12px 14px}
+  #view-reports tr.row td{padding:0;border:0;min-width:0;white-space:normal}
+  #view-reports tr.row td::before{display:block;content:attr(data-col);font-size:11px;color:var(--muted);margin-bottom:2px}
+  #view-reports tr.row .reportTitle,#view-reports tr.row td:nth-child(2){max-width:none;grid-column:1/-1}
+  #view-reports tr.row td:nth-child(2)::before{display:inline;margin-right:8px}
+  #view-reports tr.row .reportTitle::before,#view-reports tr.row .reportAction::before{display:none}
+  #view-reports tr.det td{display:block}
+  #view-reports .reportAction{align-self:end}
+  #view-reports .ph{gap:4px}
+}

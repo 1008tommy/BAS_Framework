@@ -1,0 +1,49 @@
+<section class="view" id="view-reports" aria-labelledby="h-reports">
+  <div class="phead">
+    <div>
+      <h1 id="h-reports">Control reports</h1>
+      <p class="sub">Review saved Wazuh and SentinelOne files for each run.</p>
+    </div>
+    <div class="actions">
+      <button class="btn" id="reportExport" type="button">Export CSV</button>
+    </div>
+  </div>
+  <div class="filters" role="group" aria-label="Report filters">
+    <select id="reportScenario" aria-label="Scenario name"></select>
+    <select id="reportHost" aria-label="Report endpoint"></select>
+    <select id="reportState" aria-label="Report file status">
+      <option value="">All file statuses</option>
+      <option value="ready">Both files available</option>
+      <option value="review">Needs review</option>
+    </select>
+    <input id="reportSearch" type="search" aria-label="Search reports" placeholder="Search scenario or run ID">
+    <button class="btn" type="button" id="reportClear">Clear filters</button>
+  </div>
+  <div class="kpis" id="reportKpis"></div>
+  <section class="panel flush" aria-labelledby="reportTableTitle">
+    <div class="ph">
+      <h2 id="reportTableTitle">Saved runs</h2>
+      <div class="reportStatus hint">
+        <span id="reportSync" hidden></span>
+        <span id="reportCount" role="status"></span>
+      </div>
+    </div>
+    <div class="tablewrap">
+      <table aria-labelledby="reportTableTitle">
+        <thead><tr id="reportColumns">
+          <th scope="col">Scenario</th><th scope="col">Endpoint</th>
+          <th scope="col">Wazuh</th><th scope="col">SentinelOne</th>
+          <th scope="col">Saved (local time)</th><th scope="col" aria-label="Details"></th>
+        </tr></thead>
+        <tbody id="reportRows"></tbody>
+      </table>
+    </div>
+    <div class="reportFoot">
+      <span class="small">Each count represents rows in a saved file. Select Details to check file names and SHA-256 checksums.</span>
+      <div class="actions" id="reportPages" hidden>
+        <button class="btn" id="reportPrev" type="button">Previous</button>
+        <button class="btn" id="reportNext" type="button">Next</button>
+      </div>
+    </div>
+  </section>
+</section>
