@@ -15,7 +15,7 @@ Open `automation\dashboard\index.html` to view the generated report. See the [au
 
 ## APT29 isolated lab setup
 
-The [APT29 isolated lab setup guide](docs/apt29-isolated-lab-setup.md) records the two-host network, VM addresses, Windows domain, built-in Sysmon/Wazuh collection checks, snapshot procedure, and remaining APT29 prerequisites. The installation notes below also document the earlier five-scenario lab.
+The [APT29 lab setup guide](docs/apt29-isolated-lab-setup.md) lists the network, domain, Wazuh, SentinelOne, snapshot, APT29 file, and collection steps, plus troubleshooting checks. The installation notes below document the earlier five-scenario lab.
 
 The [APT29 Scenario 1 portability bundle](Scenarios/portable/README.md#apt29-scenario-1) contains four ordered adversary stages, the lab-created abilities, a shareable fact-source example, and tools for exporting the eight required payloads. Its definitions and source-lab payload archive have passed local checks. Installation and execution on a clean CALDERA server are the remaining validation steps; the private payload archive and real account passwords are not included in Git.
 
