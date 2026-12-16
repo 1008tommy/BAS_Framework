@@ -22,8 +22,9 @@ These five profiles simulate small, repeatable techniques on an isolated Windows
 `Scenarios/port.py` packages and installs the five smaller lab scenarios and
 all four APT29 S1 stage profiles together. The package contains nine adversary
 profiles, 27 custom abilities, the Thief-Lab fact source, the small delivery
-script, and the eight-file APT29 payload archive. The 18 other APT29 abilities
-must come from a compatible EMU plugin; the installer checks their exact hashes.
+script, and, by default, the eight-file APT29 payload archive. The 18 other
+APT29 abilities must come from a compatible EMU plugin; the installer checks
+their exact hashes.
 
 ### Create the transfer package
 
@@ -40,6 +41,44 @@ fact source exists, it is also included and contains passwords and VM-specific
 values. Transfer the ZIP only to the authorized isolated lab. Run `package
 --without-facts` to omit the private fact source. The output path must not
 already exist; add `--force` to replace an older package after the new ZIP is built.
+
+### Test definitions without the private APT29 ZIP
+
+On the new Ubuntu CALDERA server, clone this repository and check the profiles
+directly. This avoids downloading the private payload ZIP to the Windows laptop:
+
+```bash
+git clone --depth 1 https://github.com/1008tommy/BAS_Framework.git "$HOME/BASFramework"
+~/caldera/venv/bin/python ~/BASFramework/Scenarios/port.py install --definitions-only --caldera-root ~/caldera
+```
+
+The check requires matching Stockpile, EMU, and Sandcat plugin files, including
+the 18 pinned EMU abilities. If it passes, stop CALDERA, then install and restart:
+
+```bash
+~/caldera/venv/bin/python ~/BASFramework/Scenarios/port.py install --definitions-only --caldera-root ~/caldera --apply
+```
+
+This installs nine profiles, 27 custom abilities, the Thief-Lab source, and
+the small `lab-note.ps1` delivery script. The APT29 stages appear but cannot
+run until their eight payload requirements and lab facts are supplied. Some
+payloads may already exist in EMU or Sandcat; create destination-specific
+agents and a synthetic certificate on the Ubuntu server. If its EMU
+`upload.ps1` matches the tested base, apply the uploader change there:
+
+```bash
+~/caldera/venv/bin/python ~/BASFramework/Scenarios/portable/tools/patch_upload.py ~/caldera/plugins/emu/payloads/upload.ps1
+~/caldera/venv/bin/python ~/BASFramework/Scenarios/portable/tools/check_apt29.py --caldera-root ~/caldera --check-payloads
+```
+
+The second command lists any remaining missing payloads. The first command
+refuses an unrecognized uploader version and saves a backup before changing
+it. See the [APT29 payload inventory](portable/README.md#payload-inventory-and-uploader-patch)
+for the other seven paths. To test the
+transfer ZIP itself, run `python .\Scenarios\port.py package --definitions-only
+--force` on Windows. It creates `Scenarios/dist/caldera-scenarios-definitions.zip`
+without the private APT29 payloads or facts; use the `verify` and `install`
+steps below after transferring it.
 
 ### Install on the new CALDERA server
 
