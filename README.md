@@ -15,13 +15,15 @@ Open `automation\dashboard\index.html` to view the generated report. See the [au
 
 ## APT29 isolated lab setup
 
-The [APT29 lab setup guide](docs/apt29-isolated-lab-setup.md) lists the network, domain, Wazuh, SentinelOne, snapshot, APT29 file, and collection steps, plus troubleshooting checks. The installation notes below document the earlier five-scenario lab.
+The [APT29 lab setup guide](docs/apt29-isolated-lab-setup.md) lists the network, domain, Wazuh, SentinelOne, snapshot, APT29 file, and collection steps, plus troubleshooting checks. The installation notes below cover a new CALDERA server.
 
-The [APT29 Scenario 1 portability bundle](Scenarios/portable/README.md#apt29-scenario-1) contains four ordered adversary stages, the lab-created abilities, a shareable fact-source example, and tools for exporting the eight required payloads. Its definitions and source-lab payload archive have passed local checks. Installation and execution on a clean CALDERA server are the remaining validation steps; the private payload archive and real account passwords are not included in Git.
+The [APT29 Scenario 1 portability bundle](Scenarios/portable/README.md#apt29-scenario-1) contains four ordered adversary stages, the lab-created abilities, a shareable fact-source example, and tools for the eight required payloads. The definitions-only install passed on a new CALDERA server. APT29 payload setup, fact setup, and execution on that server still need validation; the private payload archive and real account passwords are not included in Git.
 
 ## CALDERA 5.3.0 lab installation
 
 These are the steps used to set up the isolated Ubuntu CALDERA lab. They are installation notes for a fresh VM; an existing CALDERA server does not need to be reinstalled to use the scenario bundle.
+
+The new VMware test used Ubuntu 26.04. If that VM freezes during startup, power it off and try disabling **Accelerate 3D graphics** in its VMware display settings before booting again.
 
 1. Update Ubuntu, then reconnect after the reboot:
 
@@ -30,10 +32,10 @@ These are the steps used to set up the isolated Ubuntu CALDERA lab. They are ins
    sudo reboot
    ```
 
-2. Install the prerequisites, including Go for building Sandcat agents and `tmux` for keeping the server session alive:
+2. Install the prerequisites, including Go for building Sandcat agents. `tmux` is optional:
 
    ```bash
-   sudo apt install -y git curl ca-certificates build-essential python3-pip python3-venv golang-go tmux
+   sudo apt install -y git curl ca-certificates build-essential python3-pip python3-venv golang-go zlib1g
    ```
 
 3. Install Node.js 22 from NodeSource and check its version:
@@ -57,31 +59,34 @@ These are the steps used to set up the isolated Ubuntu CALDERA lab. They are ins
 
    `--recursive` fetches plugins such as Stockpile. The release tag pins CALDERA and its submodule revisions.
 
-5. Install Python dependencies in a virtual environment:
+5. Install CALDERA and EMU Python dependencies in the same virtual environment:
 
    ```bash
    python3 -m venv venv
    source venv/bin/activate
    python -m pip install -r requirements.txt
+   python -m pip install -r plugins/emu/requirements.txt
+   python -c "import pyminizip; print('pyminizip available')"
    ```
 
-   The virtual environment keeps CALDERA's Python packages separate from the system installation.
+   EMU needs `pyminizip` for its startup step. Install it inside CALDERA's venv, not with system `pip`.
 
-6. Start a `tmux` session, then build and start CALDERA inside it:
-
-   ```bash
-   tmux new -s caldera
-   ```
-
-   In the new `tmux` session:
+6. If starting with `--insecure`, open `conf/default.yml` and add `- emu` under `plugins:` if it is absent. Keep `stockpile` and `sandcat` enabled. Build and start CALDERA:
 
    ```bash
    cd "$HOME/caldera"
    source venv/bin/activate
+   nano conf/default.yml
    python3 server.py --insecure --build
    ```
 
-   Wait for `All systems ready`. `--build` builds the web interface on first start or after frontend changes. `--insecure` uses `conf/default.yml` and its default credentials, so this mode is for the isolated lab only. To leave the server running after SSH disconnects, detach with **Ctrl+B**, then **D**. Reconnect with `tmux attach -t caldera`.
+   Wait for `All systems ready`. Run `hostname -I` to find the VM address, then open `http://<vm-ip>:8888` from a machine that can reach it. `--build` builds the web interface on first start or after frontend changes. `--insecure` uses `conf/default.yml` and its default credentials, so this mode is for the isolated lab only. A normal terminal works; keep it open while CALDERA runs. To leave the server running after disconnecting, install `tmux` with `sudo apt install -y tmux` and start `tmux new -s caldera` **before** the server command. Detach with **Ctrl+B**, then **D**; reconnect with `tmux attach -t caldera`.
+
+### CALDERA startup troubleshooting
+
+- **`Unable to import 'pyminizip'` / `Error enabling plugin=emu`:** Stop CALDERA, run `~/caldera/venv/bin/python -m pip install -r ~/caldera/plugins/emu/requirements.txt`, verify with `~/caldera/venv/bin/python -c "import pyminizip"`, then restart. A later `Enabled plugin: emu` log line alone does not prove its startup step succeeded; check that the error is gone.
+- **`Error importing plugin=builder, No module named 'docker'`:** This is separate from EMU. Builder is not needed for the scenario definitions install.
+- **Portable profiles:** Follow the [server-side definitions-only import](Scenarios/README.md#test-definitions-without-the-private-apt29-zip). Its first `install` command is a dry run; stop CALDERA with **Ctrl+C** before repeating it with `--apply`, then restart.
 
 CALDERA installation and configuration references: [v5.3.0 installation guide](https://caldera.readthedocs.io/en/5.3.0/Installing-Caldera.html) and [server configuration](https://caldera.readthedocs.io/en/5.3.0/Server-Configuration.html).
 
