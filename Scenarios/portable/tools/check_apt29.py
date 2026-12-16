@@ -20,6 +20,11 @@ def read_json(name):
     return json.loads((HERE / "config" / name).read_text(encoding="utf-8"))
 
 
+def source_text_sha256(path):
+    """Hash source YAML consistently across LF and Windows CRLF checkouts."""
+    return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
 def checked_path(base, relative):
     parts = PurePosixPath(relative).parts
     if not parts or ".." in parts or relative.startswith("/"):
@@ -53,7 +58,7 @@ def validate_local():
     for stage in stages:
         export_path = checked_path(SCENARIOS, stage["export"])
         export_bytes = export_path.read_bytes()
-        if hashlib.sha256(export_bytes).hexdigest() != stage["sha256"]:
+        if source_text_sha256(export_path) != stage["sha256"]:
             raise ValueError(f"UI export hash mismatch: {export_path}")
         exported = yaml.safe_load(export_bytes.decode("utf-8"))
         if exported.get("id") != stage["adversary_id"]:
@@ -89,7 +94,7 @@ def validate_local():
                 raise ValueError(f"Unexpected custom ability path: {source_path}")
             relative = PurePosixPath(*source_path.parts[2:]).as_posix()
             path = checked_path(PORTABLE / "abilities", relative)
-            if hashlib.sha256(path.read_bytes()).hexdigest() != record["sha256"]:
+            if source_text_sha256(path) != record["sha256"]:
                 raise ValueError(f"Custom ability hash mismatch: {ability_id}")
             ability = ability_object(path)
             if ability.get("id", ability.get("ability_id")) != ability_id or ability.get("name") != expected[ability_id]:
@@ -137,7 +142,7 @@ def validate_emu(root):
         path = checked_path(root, record["source_path"])
         if not path.is_file():
             failures.append(f"missing: {record['source_path']}")
-        elif hashlib.sha256(path.read_bytes()).hexdigest() != record["sha256"]:
+        elif source_text_sha256(path) != record["sha256"]:
             failures.append(f"different hash: {record['source_path']}")
     return failures
 
