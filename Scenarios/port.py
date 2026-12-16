@@ -43,7 +43,7 @@ def run(script, *args):
     subprocess.run([sys.executable, str(script), *map(str, args)], check=True)
 
 
-def files_for_package(include_facts):
+def files_for_package(include_facts, include_payloads):
     selected = [HERE / "port.py", HERE / "README.md", HERE / "endpoint" / "prepare-windows-lab.ps1"]
     selected += sorted((HERE / "exports").glob("*.yaml"))
     selected += sorted((PORTABLE / "required-payloads").rglob("*"))
@@ -59,7 +59,8 @@ def files_for_package(include_facts):
         "manifest.json", "source-files.json", "payload-requirements.json",
         "facts.example.json", "facts.example.yml",
     )]
-    selected.append(PAYLOAD)
+    if include_payloads:
+        selected.append(PAYLOAD)
     if include_facts:
         selected.append(FACTS)
     for path in selected:
@@ -68,20 +69,25 @@ def files_for_package(include_facts):
     return selected
 
 
-def package(output, include_facts, force=False):
+def package(output, include_facts, include_payloads, force=False):
+    if include_facts and not include_payloads:
+        raise ValueError("Private facts require the full APT29 payload package")
     run(TOOLS / "check_bundle.py")
     run(TOOLS / "check_apt29.py")
-    files = files_for_package(include_facts)
-    with zipfile.ZipFile(PAYLOAD) as archive:
-        # The payload installer performs full hash checks on the destination.
-        if "payload-manifest.json" not in archive.namelist() or len(archive.namelist()) != 9:
-            raise ValueError("APT29 payload archive is incomplete")
+    files = files_for_package(include_facts, include_payloads)
+    if include_payloads:
+        with zipfile.ZipFile(PAYLOAD) as archive:
+            # The payload installer performs full hash checks on the destination.
+            if "payload-manifest.json" not in archive.namelist() or len(archive.namelist()) != 9:
+                raise ValueError("APT29 payload archive is incomplete")
     output = output.expanduser().resolve()
     if output.exists() and not force:
         raise ValueError(f"Output already exists: {output}; use --force to replace it")
     output.parent.mkdir(parents=True, exist_ok=True)
     records = {"Scenarios/" + path.relative_to(HERE).as_posix(): sha256(path) for path in files}
-    manifest = {"schema_version": 1, "files": records, "includes_private_facts": include_facts}
+    manifest = {"schema_version": 1, "files": records,
+                "includes_private_facts": include_facts,
+                "includes_private_payloads": include_payloads}
     with tempfile.NamedTemporaryFile(dir=output.parent, prefix=".caldera-scenarios-", suffix=".zip", delete=False) as temp:
         temporary = Path(temp.name)
     try:
@@ -95,7 +101,10 @@ def package(output, include_facts, force=False):
         temporary.unlink(missing_ok=True)
         raise
     print(f"Packaged 9 adversary profiles and 27 custom abilities: {output}")
-    print("PRIVATE LAB PACKAGE: includes generated agents, a private key, and third-party RAR. Keep it out of Git.")
+    if include_payloads:
+        print("PRIVATE LAB PACKAGE: includes generated agents, a private key, and third-party RAR. Keep it out of Git.")
+    else:
+        print("APT29 payloads omitted; its profiles cannot run until the required payloads are staged on CALDERA.")
     print("APT29 fact values included." if include_facts else "APT29 fact values excluded; provide --facts-file on the new server.")
 
 
@@ -107,6 +116,8 @@ def verify():
     files = manifest.get("files")
     if manifest.get("schema_version") != 1 or not isinstance(files, dict):
         raise ValueError("Invalid port manifest")
+    if not isinstance(manifest.get("includes_private_payloads", True), bool):
+        raise ValueError("Invalid private payload setting in port manifest")
     for name, digest in files.items():
         path = ROOT / name
         if not path.resolve().is_relative_to(HERE) or not path.is_file() or path.is_symlink():
@@ -114,6 +125,7 @@ def verify():
         if sha256(path) != digest:
             raise ValueError(f"Package member changed: {name}")
     print(f"Package verified: {len(files)} files match the manifest")
+    return manifest
 
 
 def fact_transfer(root, source, apply):
@@ -142,9 +154,9 @@ def fact_transfer(root, source, apply):
         destination.chmod(0o600)
 
 
-def install(root, apply, facts_file, upgrade):
-    if (HERE / MANIFEST).is_file():
-        verify()
+def install(root, apply, facts_file, upgrade, definitions_only=False):
+    manifest = verify() if (HERE / MANIFEST).is_file() else None
+    include_payloads = (manifest.get("includes_private_payloads", True) if manifest else True) and not definitions_only
     root = root.expanduser().resolve()
     if not (root / "app").is_dir():
         raise ValueError(f"Not a CALDERA checkout: {root}")
@@ -152,45 +164,58 @@ def install(root, apply, facts_file, upgrade):
         raise ValueError("EMU plugin is missing. Install and enable a compatible EMU plugin first")
     if not (root / "plugins" / "sandcat" / "hook.py").is_file():
         raise ValueError("Sandcat plugin is missing. Install and enable Sandcat first")
-    if not PAYLOAD.is_file():
+    if include_payloads and not PAYLOAD.is_file():
         raise ValueError("APT29 payload archive is missing from this package")
-    fact_source = facts_file or (FACTS if FACTS.is_file() else None)
+    fact_source = facts_file or (FACTS if FACTS.is_file() and not definitions_only else None)
     # Complete all checks before the first copy.
     run(TOOLS / "install_bundle.py", "--caldera-root", root, "--dry-run", *(["--upgrade"] if upgrade else []))
     run(TOOLS / "install_definitions.py", "--caldera-root", root)
-    run(TOOLS / "payload_bundle.py", "install", "--caldera-root", root, "--archive", PAYLOAD)
+    if include_payloads:
+        run(TOOLS / "payload_bundle.py", "install", "--caldera-root", root, "--archive", PAYLOAD)
+    else:
+        print("APT29 payload checks skipped in definitions-only mode.")
     fact_transfer(root, fact_source, False)
     if not apply:
         print("All scenario checks passed. Re-run with --apply while CALDERA is stopped.")
         return
     run(TOOLS / "install_bundle.py", "--caldera-root", root, *(["--upgrade"] if upgrade else []))
     run(TOOLS / "install_definitions.py", "--caldera-root", root, "--apply")
-    run(TOOLS / "payload_bundle.py", "install", "--caldera-root", root, "--archive", PAYLOAD, "--apply")
+    if include_payloads:
+        run(TOOLS / "payload_bundle.py", "install", "--caldera-root", root, "--archive", PAYLOAD, "--apply")
     fact_transfer(root, fact_source, True)
     print("Installation complete. Restart CALDERA; select the correct fact source and endpoint group for each operation.")
+    if not include_payloads:
+        print("APT29 stage execution still needs eight payload requirements and a lab fact source.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    pack = commands.add_parser("package", help="Create one lab-private ZIP for all scenarios")
-    pack.add_argument("--output", type=Path, default=HERE / "dist" / "caldera-scenarios.zip")
+    pack = commands.add_parser("package", help="Create a transfer ZIP for all scenarios")
+    pack.add_argument("--output", type=Path)
     pack.add_argument("--force", action="store_true", help="Replace an existing transfer ZIP after the new package is complete")
     pack.add_argument("--without-facts", action="store_true", help="Omit the private APT29 fact source")
+    pack.add_argument("--definitions-only", action="store_true",
+                      help="Omit the private APT29 payload archive and fact source")
     commands.add_parser("verify", help="Verify an extracted package against its manifest")
     setup = commands.add_parser("install", help="Check or install all scenarios into CALDERA")
     setup.add_argument("--caldera-root", required=True, type=Path)
     setup.add_argument("--facts-file", type=Path, help="Private APT29 fact source for this lab")
     setup.add_argument("--upgrade", action="store_true", help="Upgrade known earlier portable bundle files")
+    setup.add_argument("--definitions-only", action="store_true",
+                       help="Install scenario definitions without the private APT29 payload archive or default facts")
     setup.add_argument("--apply", action="store_true", help="Copy files after preflight checks")
     args = parser.parse_args()
     try:
         if args.command == "package":
-            package(args.output, FACTS.is_file() and not args.without_facts, args.force)
+            output = args.output or HERE / "dist" / (
+                "caldera-scenarios-definitions.zip" if args.definitions_only else "caldera-scenarios.zip")
+            include_facts = FACTS.is_file() and not args.without_facts and not args.definitions_only
+            package(output, include_facts, not args.definitions_only, args.force)
         elif args.command == "verify":
             verify()
         else:
-            install(args.caldera_root, args.apply, args.facts_file, args.upgrade)
+            install(args.caldera_root, args.apply, args.facts_file, args.upgrade, args.definitions_only)
     except (OSError, ValueError, subprocess.CalledProcessError, zipfile.BadZipFile, KeyError) as exc:
         parser.exit(1, f"ERROR: {exc}\n")
 
