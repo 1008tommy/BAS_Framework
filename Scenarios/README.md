@@ -1,17 +1,15 @@
 # CALDERA lab scenarios
 
-**Port all nine profiles together:** use [transfer instructions](#transfer-all-scenarios) and
-`python Scenarios/port.py package`. The transfer ZIP includes the four APT29
-stages alongside the five smaller scenarios. The destination installer checks
-the required Stockpile, EMU, and Sandcat plugins before copying.
+**Port all nine profiles together:** use the [server-side definitions import](#test-definitions-without-the-private-apt29-zip), or [package them](#create-the-transfer-package) for an offline transfer. Both include the four APT29 stages alongside the five smaller scenarios. The installer checks the required Stockpile, EMU, and Sandcat files before copying.
 
 All nine original adversary exports are together in [exports](exports/): five
 small scenario YAML files and four APT29 files named after their stage.
 
 The [APT29 Scenario 1 portability bundle](portable/README.md#apt29-scenario-1) has
 four adversary definitions, 12 custom abilities, a shareable fact-source
-example, and tools for the eight lab payloads. Source-server checks passed;
-installation and execution on a clean CALDERA server remain unverified.
+example, and tools for the eight lab payloads. The definitions-only install
+passed on a new CALDERA server; APT29 payload setup, facts, and execution
+remain unverified there.
 The installable YAML for all nine profiles and the APT29 support files are
 together under `portable/`.
 
@@ -52,13 +50,19 @@ git clone --depth 1 https://github.com/1008tommy/BAS_Framework.git "$HOME/BASFra
 ~/caldera/venv/bin/python ~/BASFramework/Scenarios/port.py install --definitions-only --caldera-root ~/caldera
 ```
 
+If the repository is already cloned there, run `git -C ~/BASFramework pull --ff-only`
+instead of cloning again. The first `install` is a dry run: success ends with
+`All scenario checks passed` and copies nothing. If it reports an EMU error,
+fix [EMU startup](../README.md#caldera-startup-troubleshooting) before applying.
 The check requires matching Stockpile, EMU, and Sandcat plugin files, including
-the 18 pinned EMU abilities. If it passes, stop CALDERA, then install and restart:
+the 18 pinned EMU abilities. If it passes, press **Ctrl+C** in the terminal
+running CALDERA, then install:
 
 ```bash
 ~/caldera/venv/bin/python ~/BASFramework/Scenarios/port.py install --definitions-only --caldera-root ~/caldera --apply
 ```
 
+Restart CALDERA with the same server command from the [installation guide](../README.md#caldera-530-lab-installation), then confirm the nine profiles appear.
 This installs nine profiles, 27 custom abilities, the Thief-Lab source, and
 the small `lab-note.ps1` delivery script. The APT29 stages appear but cannot
 run until their eight payload requirements and lab facts are supplied. Some
@@ -74,9 +78,12 @@ agents and a synthetic certificate on the Ubuntu server. If its EMU
 The second command lists any remaining missing payloads. The first command
 refuses an unrecognized uploader version and saves a backup before changing
 it. See the [APT29 payload inventory](portable/README.md#payload-inventory-and-uploader-patch)
-for the other seven paths. To test the
-transfer ZIP itself, run `python .\Scenarios\port.py package --definitions-only
---force` on Windows. It creates `Scenarios/dist/caldera-scenarios-definitions.zip`
+for the other seven paths. Create the private APT29 facts on Ubuntu and pass
+`--facts-file` to both the dry run and `--apply` commands when ready to run
+APT29; see [Create the seven lab facts](portable/README.md#create-the-seven-lab-facts).
+To test the transfer ZIP itself, run
+`python .\Scenarios\port.py package --definitions-only --force`
+on Windows. It creates `Scenarios/dist/caldera-scenarios-definitions.zip`
 without the private APT29 payloads or facts; use the `verify` and `install`
 steps below after transferring it.
 
@@ -94,8 +101,11 @@ unzip caldera-scenarios.zip -d bas-transfer
 ~/caldera/venv/bin/python bas-transfer/Scenarios/port.py install --caldera-root ~/caldera --apply
 ```
 
+For a definitions-only ZIP, substitute `caldera-scenarios-definitions.zip` in
+the `unzip` command; the installer reads its manifest and skips APT29 payloads
+and private facts.
 The first `install` command checks dependencies, file conflicts, payload
-checksums, and EMU ability hashes without copying. `--apply` installs the nine
+checksums (full package only), and EMU ability hashes without copying. `--apply` installs the nine
 profiles and associated files. It refuses conflicting destination files. For
 known earlier versions of the five smaller scenarios, add `--upgrade` to both
 install commands.
@@ -116,8 +126,9 @@ select it explicitly when starting each APT29 operation.
 Restart CALDERA and confirm the five smaller profiles and four APT29 stage
 profiles appear. APT29 stage 1, 2, and 4 target VM1; stage 3 targets VM2.
 Each VM needs the separate lab preparation described in the [APT29 section](portable/README.md#apt29-scenario-1).
-Installation and actual ability execution on a clean server have not yet been
-validated; run a test operation before treating the migration as complete.
+The definitions-only install passed on the new server, but APT29 payload and
+fact setup and ability execution there are not yet validated. Run a test
+operation before treating the migration as complete.
 
 ## Before any scenario
 
