@@ -424,6 +424,25 @@ class RegressionTests(unittest.TestCase):
         self.assertNotIn('["Prevented",', build_dashboard.HTML_TEMPLATE)
         self.assertEqual(build_dashboard.navigator_layer(data['rows'])['techniques'], [])
 
+    def test_s1_layer_skips_steps_without_s1_data_and_keeps_the_best_score(self):
+        rows = [{'technique_id': 'T1033', 's1_assessment': 'not_collected', 's1_outcome': 'not_assessable'},
+                {'technique_id': 'T1057', 's1_assessment': 's1_process_observed', 's1_outcome': 'telemetry_only'},
+                {'technique_id': 'T1057', 's1_assessment': 's1_specific_indicator_observed',
+                 's1_outcome': 'generic_detection', 's1_specific_indicators': ['Suspicious process']}]
+        layer = build_dashboard.s1_navigator_layer(rows)
+        self.assertEqual([(t['techniqueID'], t['score']) for t in layer['techniques']], [('T1057', 75)])
+        self.assertIn('Suspicious process', layer['techniques'][0]['comment'])
+        self.assertNotIn('#d03b3b', layer['gradient']['colors'])   # no red "missed" end for S1
+
+    def test_run_summary_carries_s1_collection_status_only_when_collected(self):
+        row = {'link_id': 'L1', 'outcome': 'telemetry_only', 'technique_id': 'T1057'}
+        with_s1 = {'run_id': 'r1', 'meta': {}, 'result': {'results': [row]}, 's1_by_link': {},
+                   's1_summary': {'explore_event_count': 4, 's1_explore_coverage_status': 'known_threat_stories_only'}}
+        without = {'run_id': 'r2', 'meta': {}, 'result': {'results': [dict(row)]}}
+        runs = build_dashboard.build_data([with_s1, without], [])['runs']
+        self.assertEqual(runs[0]['s1']['explore_event_count'], 4)
+        self.assertIsNone(runs[1]['s1'])
+
     def test_active_response_and_failed_execution_do_not_infer_prevention(self):
         for status in (1, 124):
             rep = tagged_report('T1057')

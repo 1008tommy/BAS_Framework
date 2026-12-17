@@ -1,8 +1,10 @@
 """Build a self-contained BAS dashboard from saved Wazuh and S1 runs. Python 3.11+.
 
-Reads every <runs>/*/results/results.json (plus the sibling run-metadata.json) and writes:
+Reads every <runs>/*/results/results.json (plus the sibling run-metadata.json and, when S1 was
+collected, s1-ability-correlation.json) and writes:
   <out>/index.html            one self-contained page (inline CSS/JS, data embedded, no network)
-  <out>/navigator-wazuh.json  an ATT&CK Navigator layer (enterprise-attack)
+  <out>/navigator-wazuh.json  an ATT&CK Navigator layer for Wazuh (enterprise-attack)
+  <out>/navigator-s1.json     an ATT&CK Navigator layer for SentinelOne (steps without S1 data left out)
 
 The same page is served live by `python bas.py serve-dashboard`, where the Launch view can start scenarios;
 opened as a file it stays a static, air-gapped report and the Launch view shows the exact command.
@@ -29,6 +31,13 @@ EXPORTS = HERE.parent / "Scenarios" / "exports"   # CALDERA adversary exports, o
 
 NAV_SCORE = {"detected_labelled": 100, "detected_unlabelled": 75,
              "telemetry_only": 40, "missed": 0, "not_assessable": 0}
+# The shared scale used for SentinelOne. S1 never scores a miss, so 0 means "not assessable" there.
+COMMON_NAV_SCORE = {"specific_detection": 100, "generic_detection": 75, "telemetry_only": 40,
+                    "no_detection_observed": 0, "not_assessable": 0}
+# Run-level S1 collection facts shown under Evidence collection (no event content).
+S1_RUN_FIELDS = ("s1_explore_collection_status", "s1_explore_coverage_status",
+                 "s1_agent_observation_at_collection", "window_finalized",
+                 "explore_event_count", "new_threat_count")
 OUTCOME_ORDER = ["detected_labelled", "detected_unlabelled",
                  "telemetry_only", "missed", "not_assessable"]
 TACTIC_ORDER = ["reconnaissance", "resource-development", "initial-access", "execution",
@@ -95,7 +104,7 @@ def load_runs(runs_dir):
             print(f"Skipping {results_file}: {error}", file=sys.stderr)
             continue
         meta, identity = reporting.saved_identity(run_dir)
-        s1_by_link = {}
+        s1_by_link, s1_summary = {}, None
         try:
             s1 = json.loads((run_dir / "s1-ability-correlation.json").read_text(encoding="utf-8-sig"))
             s1_rows = s1.get("results", []) if isinstance(s1, dict) else []
@@ -109,12 +118,14 @@ def load_runs(runs_dir):
                     or str(s1.get("windows_host", "")).casefold() != str(meta.get("windows_host", "")).casefold()):
                 raise ValueError("S1 and Wazuh run identities or ability links differ")
             s1_by_link = {str(row["link_id"]): row for row in s1_rows}
+            s1_summary = {key: s1.get(key) for key in S1_RUN_FIELDS}
         except FileNotFoundError:
             pass
         except (OSError, ValueError, TypeError, KeyError) as error:
             print(f"Ignoring S1 comparison in {run_dir}: {error}", file=sys.stderr)
         runs.append({"run_id": run_dir.name, "profile": identity, "result": result, "meta": meta,
-                     "cleanup": saved_cleanup(run_dir, meta), "s1_by_link": s1_by_link})
+                     "cleanup": saved_cleanup(run_dir, meta), "s1_by_link": s1_by_link,
+                     "s1_summary": s1_summary})
     return runs
 
 
@@ -200,9 +211,13 @@ def build_data(runs, scenarios, *, runs_dir=None):
             flat["s1_assessment"] = (s1_row.get("s1_assessment") or "not_assessable") if s1_row else "not_collected"
             flat["s1_outcome"] = s1_outcome(flat["s1_assessment"])
             flat["s1_specific_indicators"] = (s1_row.get("matched_specific_indicators") or []) if s1_row else []
-            flat["s1_evidence_event_ids"] = ([event.get("event_id") for event in s1_row.get("matched_events", [])
-                                               if isinstance(event, dict) and event.get("event_id")]
-                                              if s1_row else [])
+            flat["s1_generic_indicators"] = (s1_row.get("matched_generic_indicators") or []) if s1_row else []
+            s1_events = [event for event in (s1_row.get("matched_events") or [])
+                         if isinstance(event, dict)] if s1_row else []
+            flat["s1_evidence_event_ids"] = [event["event_id"] for event in s1_events if event.get("event_id")]
+            flat["s1_threat_ids"] = sorted({str(event["s1_threat_id"]) for event in s1_events
+                                            if event.get("s1_threat_id")})
+            flat["s1_command_evidence"] = s1_row.get("command_evidence_status") if s1_row else None
             flat["run_id"] = run["run_id"]
             flat["scenario"] = scenario
             flat["tactic_norm"] = norm_tactic(row.get("tactic"))
@@ -222,6 +237,7 @@ def build_data(runs, scenarios, *, runs_dir=None):
             "queue_alert_rule_ids": meta.get("queue_alert_rule_ids", []),
             "archive_collection_status": result.get("archive_collection_status") or meta.get("archive_collection_status"),
             "harness_rule_ids": result.get("harness_rule_ids", []),
+            "s1": run.get("s1_summary"),   # None when S1 was not collected for this run
         })
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -249,6 +265,30 @@ def navigator_layer(rows):
             "versions": {"layer": "4.5", "navigator": "4.9.1", "attack": "15"},
             "description": "Outcome per tested technique. 100 labelled, 75 unlabelled, 40 telemetry only, 0 missed.",
             "gradient": {"colors": ["#d03b3b", "#f0efec", "#2a78d6"], "minValue": 0, "maxValue": 100},
+            "techniques": techniques}
+
+
+def s1_navigator_layer(rows):
+    """S1 layer on the shared scale. Steps without S1 data are left out rather than shown as gaps."""
+    best = {}
+    for row in rows:
+        tech = row.get("technique_id")
+        if not tech or row.get("s1_assessment") == "not_collected":
+            continue
+        outcome = row.get("s1_outcome") or "not_assessable"
+        score = COMMON_NAV_SCORE.get(outcome, 0)
+        if tech not in best or score > best[tech]["score"]:
+            best[tech] = {"score": score, "outcome": outcome,
+                          "indicators": ", ".join(row.get("s1_specific_indicators") or [])}
+    techniques = [{"techniqueID": tech, "score": info["score"], "enabled": True,
+                   "comment": f'{info["outcome"]}; S1 indicators: {info["indicators"] or "none"}'}
+                  for tech, info in sorted(best.items())]
+    return {"name": "SentinelOne BAS coverage", "domain": "enterprise-attack",
+            "versions": {"layer": "4.5", "navigator": "4.9.1", "attack": "15"},
+            "description": "S1 evidence per tested technique. 100 specific, 75 generic (linked indicator), "
+                           "40 telemetry only, 0 not assessable. No S1 match is not scored as a miss.",
+            # Grey to blue only: a low S1 score means "not assessable", so no red "missed" end.
+            "gradient": {"colors": ["#f0efec", "#86b6ef", "#2a78d6"], "minValue": 0, "maxValue": 100},
             "techniques": techniques}
 
 
@@ -298,6 +338,7 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "index.html").write_text(render_html(data), encoding="utf-8")
     (args.out / "navigator-wazuh.json").write_text(json.dumps(navigator_layer(data["rows"]), indent=2), encoding="utf-8")
+    (args.out / "navigator-s1.json").write_text(json.dumps(s1_navigator_layer(data["rows"]), indent=2), encoding="utf-8")
     print(f"Dashboard: {(args.out / 'index.html').resolve()}")
     print(f"Runs: {len(runs)}  Scored rows: {len(data['rows'])}  Scenarios: {len(scenarios)}")
 
@@ -517,13 +558,14 @@ td.time,td.num{font-variant-numeric:tabular-nums;color:var(--ink2)}
         <div class="actions"><button class="btn" id="dlReport" type="button" disabled title="Select one run to export its complete report">Export run report</button><button class="btn" id="dlCsv" type="button">Export CSV</button><button class="btn" id="dlNav" type="button">Navigator layer</button></div>
       </div>
       <div class="filters" role="group" aria-label="Filters">
+        <select id="fControl" aria-label="Control shown in the summary"></select>
         <select id="fRun" aria-label="Run"></select><select id="fScenario" aria-label="Scenario"></select>
         <select id="fTactic" aria-label="ATT&amp;CK tactic"></select><select id="fTechnique" aria-label="ATT&amp;CK technique"></select>
-        <select id="fOutcome" aria-label="Wazuh detail outcome"></select>
-        <input id="search" type="search" placeholder="Search ability, technique or rule" aria-label="Search">
+        <select id="fOutcome" aria-label="Outcome"></select>
+        <input id="search" type="search" placeholder="Search ability, rule or indicator" aria-label="Search">
         <button class="btn" id="clearFilters" type="button">Clear filters</button>
       </div>
-      <p class="small filter-note">The step table uses one shared outcome scale for Wazuh and SentinelOne. The outcome filter, summary charts, and Navigator layer use Wazuh detail outcomes. S1 Explore covers known threat stories only; no S1 match is not scored as a miss. Open a step to inspect the source evidence.</p>
+      <p class="small filter-note">The step table shows Wazuh and SentinelOne side by side on one shared outcome scale. The first menu picks the control for the summary, the tactic map, the outcome filter, the findings and the Navigator layer. S1 Explore covers known threat stories only, so no S1 match is never scored as a miss. Open a step to inspect the source evidence.</p>
       <div class="kpis" id="kpis"></div>
       <section class="panel">
         <div class="ph"><h2>Outcome split</h2><span class="hint" id="splitHint"></span></div>
@@ -592,6 +634,18 @@ const COMMON_LABELS = {specific_detection:"Specific detection", generic_detectio
   telemetry_only:"Telemetry only", no_detection_observed:"No detection observed", not_assessable:"Not assessable"};
 const COMMON_BADGE = {specific_detection:"detected_labelled", generic_detection:"detected_unlabelled",
   telemetry_only:"telemetry_only", no_detection_observed:"missed", not_assessable:"not_assessable"};
+/* SentinelOne on the same five colours and glyphs, keyed like the Wazuh outcomes (see COMMON_BADGE) */
+const S1_LABELS = {detected_labelled:"Specific detection", detected_unlabelled:"Linked S1 indicator",
+  telemetry_only:"Seen, no specific indicator", missed:"No detection observed", not_assessable:"Not assessable or not collected"};
+const S1_TEXT = {
+  s1_specific_indicator_observed: "A behavioural S1 indicator is linked to this step's process. S1 has not confirmed the tested technique.",
+  s1_generic_indicator_only: "Only generic S1 memory indicators are linked to this step.",
+  s1_process_observed: "S1 recorded this step's process, but no indicator is linked to it.",
+  ambiguous: "S1 records overlap more than one step; review them by hand.",
+  no_matched_explore_evidence: "No S1 Explore record matched this step. Explore covers known threat stories only, so this is not scored as a miss.",
+  not_assessable: "S1 could not be assessed for this step: no threat story covered the window.",
+  not_collected: "S1 was not collected for this run.",
+};
 const ADVICE = {
   detected_unlabelled: r => `An alert fired, but its ATT&CK tag is ${r.alert_mitre_ids || "empty"} rather than ${r.technique_id}. Review the rule's tag.`,
   telemetry_only: () => "Wazuh logged matching activity. No matching alert was found in this collection.",
@@ -658,15 +712,15 @@ function attachTip(node, value, label){
   node.addEventListener("pointerenter", show); node.addEventListener("pointermove", place);
   node.addEventListener("focus", () => show()); ["pointerleave", "blur"].forEach(k => node.addEventListener(k, () => { tip.hidden = true; }));
 }
-function segBar(rows, tall){
-  const bar = el("div", tall ? "split" : "thin"), n = rows.length;
+function segBar(rows, tall, control){
+  const c = ctl(control), bar = el("div", tall ? "split" : "thin"), n = rows.length;
   if (!n) { bar.append(el("div", "seg none")); return bar; }
   OUT.forEach(o => {
-    const k = rows.filter(r => r.outcome === o).length;
+    const k = rows.filter(r => c.key(r) === o).length;
     if (!k) return;
     const s = el("div", "seg"); s.style.flexGrow = k; s.style.background = `var(--${o})`;
     if (tall) { s.append(badge(o, 14, true), el("span", "pc", pct(k, n) + "%")); if (DARK_INK.includes(o)) s.classList.add("dark"); }
-    attachTip(s, pct(k, n) + "%", `${LABELS[o]}, ${k} of ${n}`);
+    attachTip(s, pct(k, n) + "%", `${c.labels[o]}, ${k} of ${n}`);
     bar.append(s);
   });
   return bar;
@@ -706,7 +760,17 @@ function finding(r){
     "The alert does not confirm the tested behaviour.");
   return LABELS[r.outcome] || "Not assessable";
 }
-const state = {run: "", scenario: "", tactic: "", technique: "", outcome: "", search: "", sort: "run_utc", dir: -1};
+const state = {control: "wazuh", run: "", scenario: "", tactic: "", technique: "", outcome: "", search: "", sort: "run_utc", dir: -1};
+/* The control the summary describes. key() gives the outcome used for colour, glyph and filter. */
+const S1_DETECTED = ["specific_detection", "generic_detection"];
+const CONTROL = {
+  wazuh: {name: "Wazuh", key: r => r.outcome, labels: LABELS, detected: r => hasMatchedAlert(r), seen: "with matched alerts"},
+  s1: {name: "SentinelOne", key: r => COMMON_BADGE[r.s1_outcome] || "not_assessable", labels: S1_LABELS,
+       detected: r => S1_DETECTED.includes(r.s1_outcome), seen: "with linked S1 indicators"},
+};
+const ctl = control => CONTROL[control || state.control] || CONTROL.wazuh;
+/* S1 never scores a miss (Explore sees known threat stories only), so its legend and filter omit it */
+const shownOutcomes = () => OUT.filter(o => state.control !== "s1" || o !== "missed");
 // Resolve both dropdowns from the same per-run identity, not timestamped operation names.
 const runGroups = new Map(), groupLabels = new Map();
 for (const r of DATA.runs){
@@ -732,9 +796,10 @@ function filtered(){
   const q = state.search.toLowerCase();
   return DATA.rows.filter(r => inScope(r.run_id)
     && (!state.tactic || r.tactic_norm === state.tactic) && (!state.technique || r.technique_id === state.technique)
-    && (!state.outcome || r.outcome === state.outcome)
+    && (!state.outcome || ctl().key(r) === state.outcome)
     && (!q || [r.ability_name, r.technique_id, r.technique_name, r.rule_ids, r.alert_mitre_ids,
-      ...wazuhRules(r).map(rule => rule.description)].join(" ").toLowerCase().includes(q)));
+      ...wazuhRules(r).map(rule => rule.description), ...(r.s1_specific_indicators || []),
+      ...(r.s1_generic_indicators || [])].join(" ").toLowerCase().includes(q)));
 }
 function renderKpis(rows){
   const n = rows.length, c = o => rows.filter(r => r.outcome === o).length;
@@ -742,7 +807,15 @@ function renderKpis(rows){
   const times = rows.map(r => r.time_to_alert_s).filter(v => v != null).sort((a, b) => a - b);
   const med = times.length ? times[Math.floor((times.length - 1) / 2)] : null;
   const runs = new Set(rows.map(r => r.run_id)).size;
-  const tiles = [
+  const s1 = o => rows.filter(r => r.s1_outcome === o).length, s1Det = rows.filter(CONTROL.s1.detected).length;
+  const notCollected = rows.filter(r => r.s1_assessment === "not_collected").length;
+  const tiles = state.control === "s1" ? [
+    ["Steps scored", String(n), "", plural(runs, "run")],
+    ["Steps with a linked S1 indicator", String(s1Det), `/ ${n}`, `${pct(s1Det, n)}% had a behavioural indicator`],
+    ["Specific detection", String(s1("specific_detection")), `/ ${n}`, "Not scored until S1 tags are read"],
+    ["Seen, no specific indicator", String(s1("telemetry_only")), `/ ${n}`, "Process seen in S1 Explore"],
+    ["S1 not collected", String(notCollected), `/ ${n}`, "Steps in runs saved without S1"],
+  ] : [
     ["Steps scored", String(n), "", plural(runs, "run")],
     ["Steps with a matched alert", String(det), `/ ${n}`, `${pct(det, n)}% had an alert match`],
     ["Exact ATT&CK tag match", String(exact), `/ ${n}`, "Same ID as the tested technique"],
@@ -759,7 +832,7 @@ function renderKpis(rows){
 function renderSplit(rows){
   const box = $("split"); box.replaceChildren(segBar(rows, true)); fitLabels(box);
   const lg = $("legend"); lg.replaceChildren();
-  OUT.forEach(o => { const i = el("span", "li"); i.append(badge(o, 20), document.createTextNode(LABELS[o])); lg.append(i); });
+  shownOutcomes().forEach(o => { const i = el("span", "li"); i.append(badge(o, 20), document.createTextNode(ctl().labels[o])); lg.append(i); });
   $("splitHint").textContent = n_steps(rows);
 }
 const n_steps = rows => rows.length ? plural(rows.length, "step") : "No steps";
@@ -776,18 +849,21 @@ function renderMatrix(rows){
     const list = by[t], col = el("div", "tcol"), head = el("div", "th");
     head.append(el("div", "tt", tacticName(t)));
     col.append(head); m.append(col);
-    const det = list.filter(hasMatchedAlert).length;
-    head.append(el("div", "ts", `${plural(list.length, "step")} · ${pct(det, list.length)}% with matched alerts`), segBar(list, false));
+    const c = ctl(), det = list.filter(c.detected).length;
+    head.append(el("div", "ts", `${plural(list.length, "step")} · ${pct(det, list.length)}% ${c.seen}`), segBar(list, false));
     const byTech = {};
     list.forEach(r => (byTech[r.technique_id || "?"] = byTech[r.technique_id || "?"] || []).push(r));
     Object.entries(byTech).forEach(([tech, rs]) => {
       rs.sort((a, b) => String(b.run_utc).localeCompare(String(a.run_utc)));
       const r = rs[0], card = el("button", "tcard"), id = el("div", "tid");
       card.type = "button";
-      id.append(badge(r.outcome, 16), document.createTextNode(tech));
-      if (rs.length > 1) { const more = el("span", "more"); rs.slice(1, 6).forEach(x => more.append(badge(x.outcome, 12))); id.append(more); }
+      id.append(badge(c.key(r), 16), document.createTextNode(tech));
+      if (rs.length > 1) { const more = el("span", "more"); rs.slice(1, 6).forEach(x => more.append(badge(c.key(x), 12))); id.append(more); }
+      const evidence = state.control === "s1"
+        ? ((r.s1_specific_indicators || []).length ? " · " + r.s1_specific_indicators.join(", ") : "")
+        : (r.rule_ids ? " · rules " + r.rule_ids.replace(/;/g, ", ") : "");
       card.append(id, el("div", "tname", r.technique_name || r.ability_name || ""),
-        el("div", "tmeta", LABELS[r.outcome] + (r.rule_ids ? " · rules " + r.rule_ids.replace(/;/g, ", ") : "")));
+        el("div", "tmeta", c.labels[c.key(r)] + evidence));
       card.title = rs.length > 1 ? `Latest of ${rs.length} steps; the small circles are older results` : (r.ability_name || "");
       card.onclick = () => {
         state.tactic = t; updateAttackFilters();
@@ -806,8 +882,10 @@ function details(r){
   const box = el("div"), facts = el("dl", "facts");
   [["Tactic", tacticName(r.tactic_norm)], ["Execution", r.execution], ["Caldera status", r.caldera_status],
    ["Alert tag comparison", tagText(r)], ["Rule levels", r.rule_levels], ["Response evidence", r.response === "executed" ? "Response-related alert; action not verified" : "No verified action recorded"],
-   ["Wazuh detail", LABELS[r.outcome] || r.outcome], ["S1 evidence", r.s1_assessment],
+   ["Wazuh detail", LABELS[r.outcome] || r.outcome], ["S1 evidence", S1_TEXT[r.s1_assessment] || r.s1_assessment],
    ["S1 linked indicators", (r.s1_specific_indicators || []).join(", ")],
+   ["S1 generic indicators", (r.s1_generic_indicators || []).join(", ")],
+   ["S1 threat IDs", (r.s1_threat_ids || []).join(", ")],
    ["S1 event IDs", (r.s1_evidence_event_ids || []).join(", ")],
    ["Operation", r.operation_name], ["Run", r.run_id]]
     .forEach(([k, v]) => { if (v == null || v === "") return; facts.append(el("dt", null, k), el("dd", null, String(v))); });
@@ -866,6 +944,16 @@ function renderTable(rows){
 }
 function renderGaps(rows){
   const g = $("gaps"); g.replaceChildren();
+  if (state.control === "s1"){
+    const missing = rows.filter(r => !CONTROL.s1.detected(r));
+    if (!missing.length) { g.append(el("p", "muted", rows.length ? "Every step has a linked S1 indicator." : "No scored steps yet.")); return; }
+    missing.forEach(r => {
+      const d = el("div", "item"), top = el("div", "itop");
+      top.append(commonChip(r.s1_outcome), el("span", "strong", r.technique_id || "?"), el("span", "muted", r.ability_name || ""));
+      d.append(top, el("p", "itext", S1_TEXT[r.s1_assessment] || "Review the S1 evidence for this step.")); g.append(d);
+    });
+    return;
+  }
   const gaps = rows.filter(r => !hasExactTag(r));
   if (!gaps.length) { g.append(el("p", "muted", rows.length ? "Every step has an alert with the exact tested tag." : "No scored steps yet.")); return; }
   gaps.forEach(r => {
@@ -896,6 +984,7 @@ function renderHealth(){
     if (!issue && missing) d.append(el("p", "itext", r.collection_complete
       ? `${missing} step${missing === 1 ? "" : "s"} had no matching evidence; review the scored outcomes.`
       : `${missing} step${missing === 1 ? "" : "s"} without matching evidence remain not assessable.`));
+    d.append(el("p", "itext", s1Collection(r.s1)));
     const technical = el("details", "health-details");
     technical.append(el("summary", null, "Collection timing and checks"));
     [["Window", `${at(r.window_start)} to ${at(r.window_end)}`], ["Latest alert event", at(r.agent_watermark)], ["Latest archive event", at(r.archive_watermark)],
@@ -910,6 +999,17 @@ function renderHealth(){
     d.append(technical);
     h.append(d);
   });
+}
+/* one line per run on what SentinelOne collection saved; counts only, no event content */
+function s1Collection(s1){
+  if (!s1) return "SentinelOne: not collected for this run.";
+  const words = v => String(v).replaceAll("_", " "), parts = [];
+  if (s1.s1_explore_collection_status && s1.s1_explore_collection_status !== "success") parts.push("collection " + words(s1.s1_explore_collection_status));
+  if (s1.s1_explore_coverage_status) parts.push(words(s1.s1_explore_coverage_status));
+  if (s1.explore_event_count != null) parts.push(plural(Number(s1.explore_event_count), "Explore record"));
+  if (s1.new_threat_count != null) parts.push(plural(Number(s1.new_threat_count), "new threat"));
+  if (s1.s1_agent_observation_at_collection) parts.push("agent " + words(s1.s1_agent_observation_at_collection) + " at collection");
+  return "SentinelOne: " + (parts.join(" · ") || "collected") + ".";
 }
 function fill(id, label, values, show){
   const s = $(id); s.replaceChildren(el("option", null, label)); s.firstChild.value = "";
@@ -969,7 +1069,16 @@ function toCsv(rows){
   const q = v => { v = v == null ? "" : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
   return "﻿" + cols.join(",") + "\n" + rows.map(r => cols.map(c => q(r[c])).join(",")).join("\n");
 }
-function navLayer(rows){
+function navLayer(rows, control){
+  if (control === "s1"){   /* same rules as s1_navigator_layer in build_dashboard.py */
+    const S = {specific_detection: 100, generic_detection: 75, telemetry_only: 40, no_detection_observed: 0, not_assessable: 0}, best = {};
+    rows.forEach(r => { if (!r.technique_id || r.s1_assessment === "not_collected") return; const s = S[r.s1_outcome] || 0;
+      if (!best[r.technique_id] || s > best[r.technique_id].score) best[r.technique_id] = {score: s,
+        comment: (r.s1_outcome || "not_assessable") + "; S1 indicators: " + ((r.s1_specific_indicators || []).join(", ") || "none")}; });
+    return JSON.stringify({name: "SentinelOne BAS coverage", domain: "enterprise-attack", versions: {layer: "4.5", navigator: "4.9.1", attack: "15"},
+      gradient: {colors: ["#f0efec", "#86b6ef", "#2a78d6"], minValue: 0, maxValue: 100},
+      techniques: Object.entries(best).map(([t, i]) => ({techniqueID: t, score: i.score, comment: i.comment, enabled: true}))}, null, 2);
+  }
   const S = {detected_labelled: 100, detected_unlabelled: 75, telemetry_only: 40, missed: 0, not_assessable: 0}, best = {};
   rows.forEach(r => { if (!r.technique_id) return; const s = S[r.outcome] || 0;
     if (!best[r.technique_id] || s > best[r.technique_id].score) best[r.technique_id] = {score: s, comment: r.outcome + "; rules " + (r.rule_ids || "none")}; });
@@ -1092,7 +1201,14 @@ function renderScenarios(){
     const card = el("div", "scard"), tags = el("div", "tags"), pills = el("div", "pills"), last = el("div", "last"), act = el("div", "act"), rows = lastRun(sp);
     (sp.tactics || []).forEach(t => tags.append(el("span", "tag", tacticName(t))));   // from the scenario's CALDERA export
     (sp.expected_techniques || []).forEach(t => pills.append(el("span", "pill", t)));
-    if (rows) last.append(segBar(rows, false), el("div", "small", `Last run ${fmtTime(rows[0].run_utc)} · ${rows.filter(hasMatchedAlert).length} of ${rows.length} steps with a matched alert`));
+    if (rows) {
+      const s1Saved = rows.some(r => r.s1_assessment !== "not_collected");
+      last.append(el("div", "small", `Last run ${fmtTime(rows[0].run_utc)}`),
+        segBar(rows, false, "wazuh"), el("div", "small", `Wazuh: ${rows.filter(hasMatchedAlert).length} of ${rows.length} steps with a matched alert`),
+        segBar(rows, false, "s1"), el("div", "small", s1Saved
+          ? `SentinelOne: ${rows.filter(CONTROL.s1.detected).length} of ${rows.length} steps with a linked indicator`
+          : "SentinelOne: not collected for this run"));
+    }
     else last.append(el("div", "small", "Not run yet"));
     const b = el("button", SERVED ? "btn pri launch" : "btn", SERVED ? "Launch" : "Show command");
     b.type = "button"; b.onclick = () => SERVED ? launch(sp) : showCmd(sp); act.append(b);
@@ -1254,7 +1370,13 @@ addEventListener("hashchange", showView);
 fill("fScenario", "All scenarios", [...groupLabels.keys()].sort((a,b) => groupLabels.get(a).localeCompare(groupLabels.get(b))),
   key => groupLabels.get(key));
 syncRunFilters();
-fill("fOutcome", "All outcomes", OUT, o => LABELS[o]);
+/* the control menu switches the summary between Wazuh and SentinelOne; it is a view choice, so
+   Clear filters leaves it as it is */
+function fillOutcomes(){ fill("fOutcome", "All outcomes", shownOutcomes(), o => ctl().labels[o]); $("fOutcome").value = state.outcome; }
+$("fControl").replaceChildren(...Object.entries(CONTROL).map(([key, c]) => { const o = el("option", null, c.name + " results"); o.value = key; return o; }));
+$("fControl").value = state.control;
+$("fControl").onchange = e => { state.control = e.target.value; state.outcome = ""; fillOutcomes(); render(); };
+fillOutcomes();
 $("fRun").onchange = e => {
   state.run = e.target.value;
   if (state.run) state.scenario = runGroups.get(state.run);
@@ -1279,7 +1401,8 @@ $("dlReport").onclick = () => {
   if (run) download("findings-" + run.run_id.replace(/[^a-zA-Z0-9_.-]/g, "_") + ".html", runReport(run), "text/html;charset=utf-8");
 };
 $("dlCsv").onclick = () => download("results-combined.csv", toCsv(filtered()), "text/csv");
-$("dlNav").onclick = () => download("navigator-wazuh.json", navLayer(filtered()), "application/json");
+$("dlNav").onclick = () => download(state.control === "s1" ? "navigator-s1.json" : "navigator-wazuh.json",
+  navLayer(filtered(), state.control), "application/json");
 const hosts = [...new Set(DATA.rows.map(r => r.host).filter(Boolean))];
 [["Control", DATA.control], ["Endpoint", hosts.join(", ") || "No runs yet"], ["Scored", `${plural(DATA.rows.length, "step")}, ${plural(DATA.runs.length, "run")}`]]
   .forEach(([k, v]) => $("ctx").append(el("dt", null, k), el("dd", null, v)));
