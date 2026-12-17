@@ -1,4 +1,4 @@
-"""Run one or more lab scenarios through the Caldera v2 API, then collect and score. Python 3.11+.
+"""Run one or more lab scenarios through the Caldera v2 API, then collect and score both controls. Python 3.11+.
 
 Each scenario spec (JSON) names an adversary that the portable bundle already installed in Caldera
 (see Scenarios/port.py), so this runner wires the existing scenarios to the API
@@ -190,8 +190,9 @@ def run(args):
         if not ok:
             problems.append(f"cleanup failed for operation {operation_id}; revert {host} before another run")
         if args.collect:
-            print(f"[{spec['scenario']}] collecting and scoring operation {operation_id}...", flush=True)
-            collected = subprocess.run([sys.executable, str(HERE / "bas.py"), "collect-wazuh",
+            # One collection for the same operation: Wazuh and SentinelOne land in the same run folder.
+            print(f"[{spec['scenario']}] collecting Wazuh and SentinelOne for operation {operation_id}...", flush=True)
+            collected = subprocess.run([sys.executable, str(HERE / "bas.py"), "collect",
                                         "--config", str(args.config.resolve()), "--operation", operation_id],
                                        cwd=str(HERE))
             if collected.returncode == 0:
@@ -201,7 +202,7 @@ def run(args):
             else:
                 problems.append(f"collection and scoring failed for operation {operation_id}")
         else:
-            print(f"[{spec['scenario']}] next: python bas.py collect-wazuh --operation {operation_id}", flush=True)
+            print(f"[{spec['scenario']}] next: python bas.py collect --operation {operation_id}", flush=True)
         if problems:
             raise ValueError("; ".join(problems))
 
@@ -213,7 +214,7 @@ def main():
     parser.add_argument("specs", nargs="+", type=Path, help="Scenario spec JSON files under scenarios/")
     parser.add_argument("--config", type=Path, default=HERE / "config.json")
     parser.add_argument("--collect", action="store_true",
-                        help="After each run, collect, score and rebuild the dashboard")
+                        help="After each run, collect and score Wazuh and SentinelOne, then rebuild the dashboard")
     args = parser.parse_args()
     try:
         run(args)

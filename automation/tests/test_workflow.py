@@ -689,13 +689,13 @@ class ConsoleTests(unittest.TestCase):
             serve_dashboard.save_log('j1','discovery')
             self.assertEqual((Path(td)/'20260101T000000Z-discovery-j1.log').read_text(encoding='utf-8'),'one\ntwo\n')
 
-    def preflight_with(self,agent_control_output):
+    def preflight_with(self,agent_control_output,extra=None):
         import reporting.serve_dashboard as serve_dashboard
         from unittest.mock import MagicMock
         with tempfile.TemporaryDirectory() as td:
             config=Path(td)/'config.json'
             config.write_text(json.dumps({'caldera_url':'http://lab:8888','wazuh_host':'lab','wazuh_user':'u',
-                                          'windows_host':'WIN11-TEST01','wazuh_agent_id':'001'}))
+                                          'windows_host':'WIN11-TEST01','wazuh_agent_id':'001',**(extra or {})}))
             caldera=MagicMock()
             caldera.return_value.agents.return_value=[{'paw':'tkjszy','group':'red','host':'WIN11-TEST01',
                 'trusted':True,'last_seen':datetime.now(timezone.utc).isoformat()}]
@@ -714,6 +714,15 @@ class ConsoleTests(unittest.TestCase):
         self.assertTrue(checks['Caldera']['ok'])
         self.assertFalse(checks['Wazuh agent']['ok'])
         self.assertIn('Disconnected',checks['Wazuh agent']['detail'])
+
+    def test_s1_check_is_optional_and_never_blocks_a_launch(self):
+        with patch.dict('os.environ',{'BAS_S1_API_TOKEN':''}):
+            checks=self.preflight_with('   Agent ID:   001\n   Status:     Active\n',{'s1_url':'https://s1.lab.test'})
+        s1=checks['SentinelOne agent']
+        self.assertFalse(s1['ok'])
+        self.assertTrue(s1['optional'])
+        self.assertIn('no S1 API token',s1['detail'])
+        self.assertTrue(all(c['ok'] for name,c in checks.items() if name!='SentinelOne agent'))
 
 class ScenarioRunnerTests(unittest.TestCase):
     def test_validate_spec_rejects_evasion_and_bad_fields(self):

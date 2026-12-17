@@ -1,9 +1,10 @@
 """Local control console for the Wazuh BAS pipeline (localhost only). Python 3.11+.
 
-Serves the dashboard and launches scenarios on WIN11-TEST01 through bas.py. It binds to
-127.0.0.1 only and reuses run_scenario's guardrails (group and host allowlist, plain-text obfuscator,
-cleanup verification). Credentials are entered once at startup and passed to the child processes via
-the environment; they are never written to disk. Each job's activity log is kept in console-logs/
+Serves the dashboard and launches scenarios on WIN11-TEST01 through bas.py; each launch then collects
+Wazuh and SentinelOne for the same operation. It binds to 127.0.0.1 only and reuses run_scenario's
+guardrails (group and host allowlist, plain-text obfuscator, cleanup verification). Credentials are
+entered once at startup and passed to the child processes via the environment; they are never written
+to disk. Each job's activity log is kept in console-logs/
 (gitignored). Start it from the collector folder:
 
     python bas.py serve-dashboard      then open http://127.0.0.1:8787
@@ -21,12 +22,14 @@ import uuid
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, urlsplit
 
 import reporting.build_dashboard as bd
 import reporting
 import collection.collect_operation as collect_operation
+import collection.collect_s1 as collect_s1
 from collection.caldera_api import Caldera
+from collection.collect_controls import reachable
 from collection.run_scenario import check_target
 
 HERE = Path(__file__).resolve().parents[1]
@@ -92,8 +95,35 @@ def wazuh_agent_status(config):
     return f"agent {agent_id} is Active"
 
 
+def s1_agent_status(config):
+    """Read-only GET: the S1 console answers over verified HTTPS and lists the endpoint's agent as online."""
+    url = config.get("s1_url", "")
+    parts = urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname or parts.path not in ("", "/"):
+        raise ValueError("s1_url in config.json must be an https:// server address")
+    token = (os.environ.get("BAS_S1_API_TOKEN") or config.get("s1_api_token") or "").strip()
+    if not token:
+        raise ValueError("no S1 API token was entered")
+    if not reachable(parts.hostname, parts.port or 443):   # fail in 3 s, not after a 30 s API timeout
+        raise ValueError(f"S1 console {parts.hostname} is not reachable")
+    host = config["windows_host"]
+    short = host.split(".", 1)[0].casefold()
+    reply = collect_s1.get_json(url, token, {"computerName__contains": short, "limit": 10},
+                                "/web/api/v2.1/agents")
+    agents = [a for a in reply.get("data") or [] if isinstance(a, dict)
+              and str(a.get("computerName", "")).split(".", 1)[0].casefold() == short]
+    if not agents:
+        raise ValueError(f"no S1 agent named {host} in this console")
+    if not agents[0].get("isActive"):
+        raise ValueError(f"S1 agent on {host} is offline, last active {agents[0].get('lastActiveDate')}")
+    return f"agent {agents[0].get('agentVersion') or ''} on {host} is online".replace("  ", " ")
+
+
 def preflight():
-    """Lab checks shown before Launch: Caldera, the Sandcat agent and the Wazuh agent."""
+    """Lab checks shown before Launch: Caldera, the Sandcat agent, the Wazuh agent and, if configured, S1.
+
+    The S1 check is optional: when it fails the page warns, and a launch still collects Wazuh.
+    """
     config = json.loads(CONFIG.read_text(encoding="utf-8-sig"))
     host, group = config["windows_host"], config.get("caldera_group", "red")
     client = Caldera(config["caldera_url"], os.environ.get("BAS_CALDERA_KEY", ""))
@@ -105,8 +135,15 @@ def preflight():
     def sandcat():
         agent = check_target(client.agents(), group, host)
         return f"{agent.get('paw')} on {host}, last seen {agent.get('last_seen')}"
-    return [check("Caldera", caldera), check("Sandcat agent", sandcat),
-            check("Wazuh agent", lambda: wazuh_agent_status(config))]
+    checks = [check("Caldera", caldera), check("Sandcat agent", sandcat),
+              check("Wazuh agent", lambda: wazuh_agent_status(config))]
+    if config.get("s1_url"):
+        s1 = check("SentinelOne agent", lambda: s1_agent_status(config))
+        s1["optional"] = True
+        if not s1["ok"]:
+            s1["detail"] += "; a launch still runs and collects Wazuh only"
+        checks.append(s1)
+    return checks
 
 
 def valid_scenarios():
@@ -116,11 +153,13 @@ def valid_scenarios():
 def run_job(job, scenario):
     spec = SCENARIOS / f"{scenario}.json"
     try:
+        # No keyboard input: a child that would prompt fails or skips instead of stalling the job.
+        # Unbuffered output lets the page show each collector's progress as it happens.
         process = subprocess.Popen(
             [sys.executable, str(HERE / "bas.py"), "run-scenario", str(spec),
              "--config", str(CONFIG), "--collect"],
-            cwd=str(HERE), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, env=dict(os.environ))
+            cwd=str(HERE), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, env=dict(os.environ, PYTHONUNBUFFERED="1"))
         for line in process.stdout:
             JOBS[job]["log"].append(line.rstrip())
         process.wait()
@@ -220,6 +259,10 @@ def main():
         os.environ["BAS_SUDO_PASSWORD"] = getpass.getpass("Ubuntu sudo password: ")
     if not os.environ.get("BAS_SUDO_PASSWORD"):
         raise SystemExit("A Wazuh sudo password is required")
+    if config.get("s1_url") and not (os.environ.get("BAS_S1_API_TOKEN") or config.get("s1_api_token")):
+        # Optional: an empty answer keeps launches working, with S1 recorded as not collected.
+        os.environ["BAS_S1_API_TOKEN"] = getpass.getpass(
+            "SentinelOne API token (press Enter to launch without S1): ").strip()
     port = int(os.environ.get("BAS_PORT", "8787"))
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     print(f"Control console on http://127.0.0.1:{port}  (localhost only; Ctrl+C to stop)")

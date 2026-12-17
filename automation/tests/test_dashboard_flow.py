@@ -55,6 +55,12 @@ class RunnerFlowTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(calls[0].kwargs["cwd"], str(run_scenario.HERE))
 
+    def test_launch_collects_both_controls_for_the_operation(self):
+        _, calls = self.run_with(("op-id", "finished", False), 0)
+        command = calls[0].args[0]
+        self.assertEqual(command[2], "collect")
+        self.assertEqual(command[command.index("--operation") + 1], "op-id")
+
     def test_dashboard_rebuild_failure_is_visible(self):
         message, _ = self.run_with(("op-id", "finished", True), 0, 1)
         self.assertIn("dashboard rebuild failed", message)

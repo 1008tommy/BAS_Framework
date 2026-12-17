@@ -40,6 +40,17 @@ def credential(config, env_name, config_name, prompt):
     return value
 
 
+def s1_credential(config):
+    """Return the S1 API token, or None to skip S1.
+
+    Prompt only at a terminal: a dashboard launch has no keyboard, so a prompt there would stall the job.
+    """
+    token = (os.environ.get("BAS_S1_API_TOKEN") or config.get("s1_api_token") or "").strip()
+    if not token and sys.stdin is not None and sys.stdin.isatty():
+        token = getpass.getpass("SentinelOne API token (press Enter to skip S1): ").strip()
+    return token or None
+
+
 def command(subcommand, *args, env):
     return subprocess.run([sys.executable, str(HERE / "bas.py"), subcommand, *map(str, args)],
                           env=env, check=False).returncode
@@ -101,8 +112,11 @@ def collect(args):
     s1_online = reachable(s1_parts.hostname, s1_parts.port or 443)
     print(f"Wazuh SSH: {'reachable' if wazuh_online else 'unreachable; skipping'}")
     print(f"S1 HTTPS: {'reachable' if s1_online else 'unreachable; skipping'}")
-    s1_token = (credential(config, "BAS_S1_API_TOKEN", "s1_api_token",
-                           "SentinelOne API token: ") if s1_online else None)
+    s1_token = s1_credential(config) if s1_online else None
+    s1_skip = ("skipped_unreachable" if not s1_online else
+               "skipped_no_token" if not s1_token else None)
+    if s1_skip == "skipped_no_token":
+        print("S1 API token: not provided; skipping")
 
     env = os.environ.copy()
     env["BAS_CALDERA_KEY"] = caldera_key
@@ -117,7 +131,7 @@ def collect(args):
         slug = re.sub(r"[^a-z0-9]+", "-", host.casefold()).strip("-") or "host"
         run_dir = runs / f"{stamp}-{operation_id[:8]}-{slug}"
         row = {"host": host, "wazuh": "skipped_unreachable" if not wazuh_online else "pending",
-               "s1": "skipped_unreachable" if not s1_online else "pending"}
+               "s1": s1_skip or "pending"}
         summary["hosts"].append(row)
         if wazuh_online:
             print(f"Collecting Wazuh for {host}...")
@@ -128,7 +142,7 @@ def collect(args):
             row["wazuh_exit_code"] = code
             if run_dir.is_dir():
                 row["wazuh_run"] = str(run_dir)
-        if s1_online:
+        if s1_token:
             if row["wazuh"] == "success":
                 s1_args = ("--run", run_dir)
                 destination = run_dir
@@ -154,7 +168,7 @@ def collect(args):
                           "for Explore evidence; ability detection is not assessable there.")
         elif row["wazuh"] == "success":
             from collection.correlate_s1 import mark_s1_not_collected
-            mark_s1_not_collected(run_dir, "skipped_unreachable")
+            mark_s1_not_collected(run_dir, s1_skip)
         print(f"{host}: Wazuh {row['wazuh']}; S1 {row['s1']}")
 
     statuses = [row[source] for row in summary["hosts"] for source in ("wazuh", "s1")]

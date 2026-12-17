@@ -1056,11 +1056,12 @@ async function poll(job, live){
 function follow(job){ if (polling === job) return; polling = job; poll(job, true); }
 async function preflight(){
   const box = $("pre");
-  box.replaceChildren(checkRow("wait", "Checking", "Caldera, the Sandcat agent and the Wazuh agent"));
+  box.replaceChildren(checkRow("wait", "Checking", "Caldera, the Sandcat agent, the Wazuh agent and SentinelOne"));
   let checks;
   try { const r = await fetch("api/preflight"), j = await r.json(); if (!r.ok) throw new Error(j.error || "HTTP " + r.status); checks = j.checks; }
   catch (e) { checks = [{name: "Lab check", ok: false, detail: e.message}]; }
-  box.replaceChildren(...checks.map(c => checkRow(c.ok ? "ok" : "bad", c.name, c.detail)));
+  /* an optional check (SentinelOne) warns but never blocks a launch */
+  box.replaceChildren(...checks.map(c => checkRow(c.ok ? "ok" : c.optional ? "warn" : "bad", c.name, c.detail)));
   $("preTime").textContent = "Checked " + new Date().toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
   return checks;
 }
@@ -1068,7 +1069,7 @@ function checkRow(kind, name, detail){ const row = el("div", "crow"); row.append
 async function launch(sp){
   if (!confirm(`Launch ${sp.name || sp.scenario} on WIN11-TEST01? This runs the scenario in the lab.`)) return;
   setJob("wait", "Checking the lab before launch", "");
-  const failed = (await preflight()).filter(c => !c.ok);
+  const failed = (await preflight()).filter(c => !c.ok && !c.optional);
   if (failed.length) { setJob("bad", "Not launched", failed.map(c => `${c.name}: ${c.detail}`).join("\n")); return; }
   try {
     const r = await fetch("api/launch", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({scenario: sp.scenario})});
@@ -1078,7 +1079,7 @@ async function launch(sp){
     follow(j.job);
   } catch (e) { setJob("bad", "Launch failed", e.message); }
 }
-function showCmd(sp){ setJob("wait", "Command for " + (sp.name || sp.scenario), `Run in the collector folder on the lab laptop:\n\n    python bas.py run-scenario ${sp.file} --collect\n\nThen rebuild this report with python bas.py build-dashboard.`); }
+function showCmd(sp){ setJob("wait", "Command for " + (sp.name || sp.scenario), `Run in the collector folder on the lab laptop:\n\n    python bas.py run-scenario ${sp.file} --collect\n\nIt collects Wazuh and SentinelOne for the operation and rebuilds this report.`); }
 function lastRun(sp){
   const mine = DATA.rows.filter(r => String(r.scenario || "").startsWith(sp.scenario + "-"));
   if (!mine.length) return null;
@@ -1108,7 +1109,7 @@ function renderRun(){
     return;
   }
   $("runMode").textContent = SERVED
-    ? "Connected to the local control console. Each launch runs on WIN11-TEST01 after a lab check and your confirmation."
+    ? "Connected to the local control console. Each launch runs on WIN11-TEST01 after a lab check and your confirmation, then collects Wazuh and SentinelOne for the same operation."
     : "Static report opened as a file. Start python bas.py serve-dashboard to check the lab and launch from this page.";
   renderScenarios();
   if (!SERVED) {

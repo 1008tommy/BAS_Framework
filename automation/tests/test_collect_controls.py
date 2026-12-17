@@ -114,6 +114,19 @@ class CollectControlsTests(unittest.TestCase):
         self.assertEqual(row["wazuh"], "skipped_unreachable")
         self.assertEqual(row["s1"], "skipped_unreachable")
 
+    def test_missing_s1_token_skips_s1_without_prompting(self):
+        config = json.loads(self.config_path.read_text(encoding="utf-8"))
+        config["s1_api_token"] = ""
+        self.config_path.write_text(json.dumps(config), encoding="utf-8")
+        with (patch.dict("os.environ", {"BAS_S1_API_TOKEN": ""}),
+              patch.object(collect_controls.sys, "stdin", io.StringIO()),
+              patch.object(collect_controls.getpass, "getpass") as prompt):
+            result, calls, row = self.run_case([True, True], {})
+        prompt.assert_not_called()
+        self.assertEqual(result, 0)
+        self.assertEqual([call[0] for call in calls], ["collect-wazuh"])
+        self.assertEqual(row["s1"], "skipped_no_token")
+
     def test_s1_summary_reports_scope_separately_from_success(self):
         (self.root / "s1-threats.json").write_text(json.dumps({"threat_count": 0}), encoding="utf-8")
         (self.root / "s1-explore-events.json").write_text(json.dumps({
