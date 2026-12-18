@@ -1,55 +1,73 @@
-# APT29 lab setup
+# APT29 Windows lab checklist
 
-Install the APT29 profiles and payloads with the [portable scenario guide](../Scenarios/portable/README.md#apt29-scenario-1). Replace these example addresses if your lab uses a different subnet.
+[Port the scenarios](../Scenarios/README.md#transfer-all-scenarios) first. Replace the example IPs. The [Windows helper](../Scenarios/endpoint/prepare-windows-lab.ps1) does not check APT29.
 
-| VM or collector | Example IP |
+| Server | Example address |
 | --- | --- |
-| CALDERA | `10.77.29.10` |
-| Wazuh | `10.77.29.11` |
-| S1 management | `10.77.29.12` |
-| SCRANTON / NASHUA | `10.77.29.20` / `10.77.29.21` |
-| NEWYORK (AD and DNS) | `10.77.29.30` |
-| PC running BAS collection | `10.77.29.250` |
+| CALDERA / Wazuh / S1 | `10.77.29.10` / `.11` / `.12` |
+| SCRANTON / NASHUA / NEWYORK (AD + DNS) | `10.77.29.20` / `.21` / `.30` |
 
-## Setup checklist
+## 1. Prepare the VMs
 
-1. **Network:** Connect the two physical hosts by a dedicated Ethernet cable. Bridge VMware `VMnet2` on each host to that cable's adapter; attach one `VMnet2` adapter to each VM. Use static addresses in the table with a `/24` mask and **no default gateway, NAT, or Internet Connection Sharing**. Set SCRANTON and NASHUA DNS to NEWYORK. Create the `s1.apt29.test` DNS record pointing to the S1 management VM.
-2. **Domain:** On NEWYORK, install AD DS and DNS and create `apt29.test`. Join the two clients as SCRANTON and NASHUA. Check `nltest /dsgetdc:apt29.test /force` and sign in with the domain account required by the chosen abilities.
-3. **Wazuh:** On both clients, enable built-in Sysmon, install the Wazuh agent, and add the `Microsoft-Windows-Sysmon/Operational` event channel to its `ossec.conf`. On the manager, enable `<logall_json>yes</logall_json>` and restart `wazuh-manager`. Run a harmless process on each client and confirm its Sysmon Event ID 1 appears in `/var/ossec/logs/archives/archives.json`. Record each client's **current** Wazuh agent ID.
-4. **S1:** Confirm `https://s1.apt29.test` works from both clients and the collector PC. Copy the verified S1 management certificate to all three Windows machines and import it in an elevated PowerShell session:
+1. Put the VMs on the isolated lab network. For two hosts, bridge each `VMnet2` to the dedicated Ethernet adapter. Use static `/24` IPs without NAT or a gateway; set client DNS to NEWYORK and resolve `s1.apt29.test`.
+2. Create `apt29.test` on NEWYORK; join SCRANTON and NASHUA. On both clients, check `whoami`, `nltest /dsgetdc:apt29.test /force`, and CALDERA port `8888`.
+3. Start an initial CALDERA agent on SCRANTON. Step 1 adds a SCRANTON agent; Step 2 adds a NASHUA agent. Check each appears online.
+4. For detection comparison, install Sysmon, Wazuh, and S1 on both clients. Follow [Wazuh event setup](../README.md#windows-sysmon-and-wazuh-event-collection); verify Event ID 1 at the manager. Trust the S1 certificate on clients and collector; confirm online agents, **Detect** policy, and a site-scoped collection API token.
 
-   ~~~powershell
-   Import-Certificate -FilePath 'C:\Users\Public\s1-management.crt' -CertStoreLocation 'Cert:\LocalMachine\Root'
-   ~~~
+## 2. Set the seven CALDERA facts
 
-   Install the Windows S1 agent on both clients using the **site token**. Check `Get-Service SentinelAgent`, then confirm both endpoints are online in the S1 console and use the **Detect** policy. Create a separate, site-scoped **API token** for BAS collection.
-5. **APT29 files:** Stage only files needed by the selected abilities. Check `apt29-lab-sandcat.scr`, `psversion.ps1`, and `PsExec64.exe` on SCRANTON. For later steps, check the required `Get-Screenshot.ps1`, `upload.ps1`, `Rar.exe`, `sdelete64.exe`, test `.pfx`, and Chrome profile. Put a harmless matching file in the **executing user's** profile. For movement, check NASHUA SMB port `445`, domain account access, and the test share `\\10.77.29.20\APT29Share`. Use `C:\Users\Public\APT29Lab` for files a non-elevated NASHUA agent must write.
-6. **Snapshot:** After the domain, agents, and files are ready, snapshot SCRANTON, NASHUA, and NEWYORK. Restore those three together; start NEWYORK before the clients. Recheck the Wazuh IDs and S1 agent status after restore.
+Create the fact file with `port.py facts` per the [porting steps](../Scenarios/README.md#install-from-a-git-clone). Install with `--facts-file`; select that source for **each** operation.
 
-## Run and collect
+| Fact | Verify |
+| --- | --- |
+| `profile_user`, `profile_user_password` | SCRANTON account, profile, Downloads folder, and password; password is used in Step 4. |
+| `pivot_machine_hostname` | SCRANTON resolves NASHUA. |
+| `pivot.auth.username`, `pivot.auth.password` | Account can remotely execute on NASHUA. |
+| `user.session.id` | Current interactive NASHUA session ID from `query user`; recheck before Step 2. |
+| `remote.file.share` | SCRANTON UNC share readable from the NASHUA agent account. |
 
-1. On the collector PC, check access to CALDERA port `8888`, Wazuh SSH port `22`, and S1 HTTPS port `443`. Check Windows and Wazuh clocks; the collector rejects more than 30 seconds of drift.
-2. Copy `automation/config.example.json` to `automation/config.json`. Set `caldera_url` and red API key, Wazuh host/user and the current `wazuh_agent_ids` map, `windows_host`, S1 URL and **API token**. Keep `config.json` out of Git.
-3. Finish the CALDERA operation, then run from `BASFramework\automation`:
+CALDERA supplies `server` and `paw` at runtime.
 
-   ~~~powershell
-   python .\bas.py collect --list
-   $operationId = 'paste-operation-UUID-here'
-   python .\bas.py collect --operation $operationId
-   python .\bas.py build-dashboard
-   ~~~
+## 3. Check each stage
 
-4. Open each new `runs\<run-folder>\results\results.csv` and the dashboard. Check the operation ID, host, UTC window, and both controls' collection status before using the detection results.
+| Stage | Check before running |
+| --- | --- |
+| **1: SCRANTON** | Initial agent online; `C:\Users\Public\APT29Lab` writable and free of an earlier RTLO agent file. |
+| **2: SCRANTON** | Pre-stage `C:\Users\<profile_user>\Downloads\SysInternalsSuite.zip` and a harmless Downloads file. Allow writing to `C:\Program Files\SysInternalsSuite` and PFX import to `Cert:\LocalMachine\My`. After staging, check `PsExec64.exe` and `psversion.ps1`. Supply a Chrome test profile if needed. |
+| **2: movement to NASHUA** | SCRANTON reaches NASHUA on SMB `445`; the pivot account has remote rights and the chosen session is active. Confirm the new NASHUA agent is online before Step 3. |
+| **3: NASHUA** | Pre-stage `C:\Users\Public\APT29Lab\sdelete64.exe` with agent write access and a harmless `.txt` in its profile. Create SCRANTON's `APT29Share` with test files; grant NASHUA's agent account share **and** NTFS read access. |
+| **4: SCRANTON** | Recheck `profile_user_password`. This stage forces a reboot; snapshot first. |
+
+Quick checks on **SCRANTON**:
+
+```powershell
+Test-Path 'C:\Users\TestAccount1\Downloads\SysInternalsSuite.zip'
+Get-SmbShare -Name APT29Share
+Test-NetConnection NASHUA -Port 445
+```
+
+On **NASHUA**:
+
+```powershell
+query user
+Test-Path 'C:\Users\Public\APT29Lab\sdelete64.exe'
+Test-Path '\\10.77.29.20\APT29Share'
+```
+
+On **CALDERA**, run `port.py payloads --caldera-root ~/caldera` from the [porting guide](../Scenarios/README.md#verify-the-port) to check all eight server payloads. The ZIP on SCRANTON and `sdelete64.exe` on NASHUA must be staged separately.
+
+## 4. Run check
+
+1. Snapshot SCRANTON, NASHUA, and NEWYORK. After restore, start NEWYORK first; recheck facts and agents.
+2. Run Steps 1–4 on SCRANTON, SCRANTON, NASHUA, SCRANTON. Check the agent before each step; Step 4 reboots.
+3. Fill in [collection config](../automation/config.example.json), including current Wazuh IDs. From `automation`, run `python .\bas.py collect --operation <operation-ID>` after each operation. Check the resulting host, time window, and Wazuh/S1 status.
 
 ## Troubleshooting
 
-| Problem | Check or do |
+| Problem | Check |
 | --- | --- |
-| Server or VM unreachable | Check the cable, `VMnet2` bridge, IP, DNS, routes, and required port. Remove unintended default routes. |
-| Domain ability fails | Check `whoami` and `nltest /dsgetdc:apt29.test /force`; use the intended domain account. |
-| Wazuh has no events | Check Sysmon Event ID 1, `WazuhSvc`, the event-channel entry, `logall_json`, manager status, and current agent ID. |
-| S1 installer or API fails | Reboot and retry a failed agent install; verify `SentinelAgent`. For API TLS errors, resolve `s1.apt29.test` and trust the management certificate on the **collector PC**. Check the API token's site scope. |
-| S1 Alerts/Hunting reports cloud connectivity failure | Use the available Threats/Explore API export. Do not count the unavailable view as an empty result. |
-| S1 has no Explore match | Check for a known threat story on that host. If none exists, leave the ability `not_assessable`. A VM restore does not remove historical S1 threats; use the new operation ID and window. |
-| CALDERA ability fails | Check the executing account, staged file paths, writable directory, NASHUA SMB access, and free space on CALDERA. |
-| Wazuh archive is partial | Let the current log write finish and rerun **collection** for the finished operation. |
+| Fact or domain failure | Selected fact source, `whoami`, `nltest`, and current NASHUA session ID. |
+| Step 2 fails | SCRANTON Downloads ZIP, elevated rights, staged `PsExec64.exe`, SMB `445`, pivot rights, and NASHUA callback. |
+| Step 3 fails | Test the SCRANTON share **from NASHUA** as the agent account; check its test file and staged `sdelete64.exe`. |
+| Wazuh/S1 data missing | Check agent status, Wazuh Event ID 1 and current ID, S1 DNS/certificate/API token, and connectivity. |
+| Old S1 threat persists after restore | Server history remains; assess the new operation's time window. |
