@@ -71,7 +71,8 @@ small `lab-note.ps1` delivery script, and the edited APT29 uploader.
 The APT29 stages still need the other payload requirements and lab facts.
 Some files may already exist in EMU or Sandcat; create destination-specific
 agents and a synthetic certificate on the Ubuntu server. The installer uses
-the versioned uploader, or patches a matching unmodified EMU uploader.
+the versioned uploader, patches the tested original base, or backs up and
+replaces the exact clean EMU variant verified on the new Ubuntu VM.
 Check all eight required payloads after provisioning:
 
 ```bash

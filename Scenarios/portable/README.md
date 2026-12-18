@@ -25,7 +25,7 @@ run needs additional inputs:
 | Input | Clean clone | Mentor action |
 | --- | --- | --- |
 | APT29 fact source | Example values only | Run `tools/make_fact_source.py` on the destination server and enter that lab's accounts, passwords, share, and session ID. |
-| Edited `upload.ps1` | Included in the port | The installer copies it or patches a matching unmodified EMU uploader. |
+| Edited `upload.ps1` | Included in the port | The installer copies it, patches the tested original base, or backs up and replaces the exact clean EMU variant verified on the new Ubuntu VM. |
 | `Modified-SysInternalsSuite.zip`, `monkey.png`, `rar.exe`, `Get-Screenshot.ps1` | Not included | Supply the compatible files on the destination server. Historical copies are kept outside the port in a Git-ignored archive. |
 | `apt29-lab-sandcat.scr`, `sandcat.go-windows` | Not included | Build the agents for the destination CALDERA server. The first-stage lab ability creates the RTLO filename when it runs. |
 | `dmevals.local.pfx` | Excluded | Generate a new lab certificate and private key on the destination server. |
@@ -116,7 +116,7 @@ in `payload-requirements.json`.
 
 | Declared payload | Destination setup |
 | --- | --- |
-| `upload.ps1` | Installed from the versioned tested file; a matching unmodified EMU base is patched in place. |
+| `upload.ps1` | Installed from the versioned tested file; the tested original base is patched in place, while the exact clean variant from the new Ubuntu VM is backed up and replaced. |
 | `Get-Screenshot.ps1` | Stage the script from the compatible EMU payload set. |
 | `Modified-SysInternalsSuite.zip` | Supply the original compatible APT29 ZIP on the destination server; the lab ability was edited, not this ZIP. |
 | `apt29-lab-sandcat.scr` | Build the lab agent for the destination CALDERA server. |
@@ -136,9 +136,10 @@ Rebuild the two agent binaries for the destination server rather than reusing
 binaries that point to the old server.
 
 The tested `upload.ps1` accepts an optional `AgentPaw` and sends it as
-`X-Request-ID`. The versioned file is included; `patch_upload.py` handles a
-matching unmodified base already present on the destination server, saves a
-backup, and verifies the result against the tested lab script. Rebuild the
+`X-Request-ID`. The versioned file is included. The installer patches the
+tested original base. For the exact clean EMU variant found on the new Ubuntu
+VM, it saves a backup and installs the pinned file. Other existing versions
+are refused. Rebuild the
 agent binaries for the destination server address and run the payload checker
 below.
 

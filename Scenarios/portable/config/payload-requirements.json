@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "status": "eight_source_locations_verified_bytes_not_bundled",
+  "status": "eight_source_locations_verified_one_payload_bundled",
   "payloads": [
     {
       "name": "Get-Screenshot.ps1",
@@ -66,7 +66,7 @@
         "b695dda1-e263-4218-aa73-7aad6dffa8f1"
       ],
       "source_path": "plugins/emu/payloads/upload.ps1",
-      "provisioning": "apply_agent_paw_patch_to_matching_base",
+      "provisioning": "install_pinned_uploader_for_known_base",
       "tested_source_sha256": "a76be8ee7b52657af8e50d4f1bc5242d5daeaeff36ca21959a602b6aee39587a",
       "base_normalized_sha256": "5467470f50f17997630e504b5f77e9b0ebb58329c82482ac3bd6e41152573787",
       "patched_normalized_sha256": "6c690cc2f0d480de66413b4845dd09d8d918cc766572fc46d93d0fcdf21a8776"

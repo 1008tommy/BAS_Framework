@@ -3,7 +3,10 @@
 import argparse
 import hashlib
 import json
+import os
 import shutil
+import stat
+import tempfile
 from pathlib import Path
 
 from check_apt29 import HERE, checked_path, read_json, validate_local
@@ -11,6 +14,10 @@ from patch_upload import BASE_SHA256, PATCHED_SHA256, digest, normalized_text, p
 
 
 PORTABLE_RECORDS = HERE / "config" / "portable-payloads.json"
+# Clean EMU uploader on the destination VM. Its BOM, empty line, and missing
+# final newline differ from the source lab's base; the user's full diff showed
+# only those formatting differences and the intended AgentPaw additions.
+DESTINATION_BASE_SHA256 = "f0fb08fa2336c2241348e33d1145088ac1ab284442c28dc3c03e5bf4da3c6d97"
 
 
 def sha256(path):
@@ -60,18 +67,24 @@ def install_individual_files(root, source_dir, apply):
     elif destination.is_file() and sha256(destination) == expected_hash:
         state = "present"
     elif destination.is_file():
-        try:
-            current = digest(normalized_text(destination.read_bytes()))
-        except (UnicodeError, ValueError):
-            current = None
-        if current == PATCHED_SHA256:
-            state = "present"
-        elif current == BASE_SHA256:
-            state = "patch"
+        if sha256(destination) == DESTINATION_BASE_SHA256:
+            state = "replace"
         else:
-            raise ValueError(f"Existing uploader differs from the tested base: {destination}")
+            try:
+                current = digest(normalized_text(destination.read_bytes()))
+            except (UnicodeError, ValueError):
+                current = None
+            if current == PATCHED_SHA256:
+                state = "present"
+            elif current == BASE_SHA256:
+                state = "patch"
+            else:
+                raise ValueError(f"Existing uploader differs from the tested bases: {destination}")
     else:
         raise ValueError(f"Existing uploader is not a file: {destination}")
+    backup = destination.with_name(destination.name + ".before-agent-paw")
+    if state == "replace" and (backup.exists() or backup.is_symlink()):
+        raise ValueError(f"Uploader backup already exists: {backup}")
     print(f"Portable uploader check passed: {state}; seven other APT29 payloads require destination setup")
     if not apply:
         print("Dry run only. Add --apply on the destination server after review.")
@@ -84,6 +97,20 @@ def install_individual_files(root, source_dir, apply):
             raise ValueError(f"Copied uploader failed verification: {destination}")
     elif state == "patch":
         patch(destination)
+    elif state == "replace":
+        with tempfile.NamedTemporaryFile(dir=destination.parent, prefix=".upload-", delete=False) as staged:
+            temporary = Path(staged.name)
+            with source.open("rb") as origin:
+                shutil.copyfileobj(origin, staged)
+        try:
+            if sha256(temporary) != expected_hash or sha256(destination) != DESTINATION_BASE_SHA256:
+                raise ValueError("Uploader changed during the checked replacement")
+            os.chmod(temporary, stat.S_IMODE(destination.stat().st_mode))
+            with destination.open("rb") as original, backup.open("xb") as saved:
+                shutil.copyfileobj(original, saved)
+            os.replace(temporary, destination)
+        finally:
+            temporary.unlink(missing_ok=True)
     print(f"Uploader {state}; run verify_payloads.py after provisioning the remaining files")
 
 
