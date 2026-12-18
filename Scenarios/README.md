@@ -9,7 +9,9 @@ The [APT29 Scenario 1 portability bundle](portable/README.md#apt29-scenario-1) h
 four adversary definitions, 12 custom abilities, a shareable fact-source
 example, and tools for the eight lab payloads. The definitions-only install
 passed on a new CALDERA server; APT29 payload setup, facts, and execution
-remain unverified there.
+remain unverified there. For a mentor starting from Git alone, read the
+[clean-clone handover](portable/README.md#clean-clone-handover): the tested
+private payload archive and real fact values are absent from Git.
 The installable YAML for all nine profiles and the APT29 support files are
 together under `portable/`.
 
