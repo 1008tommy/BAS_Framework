@@ -17,7 +17,7 @@ Open `automation\dashboard\index.html` to view the generated report. See the [au
 
 The [APT29 lab setup guide](docs/apt29-isolated-lab-setup.md) lists the network, domain, Wazuh, SentinelOne, snapshot, APT29 file, and collection steps, plus troubleshooting checks. The installation notes below cover a new CALDERA server.
 
-The [APT29 Scenario 1 portability bundle](Scenarios/portable/README.md#apt29-scenario-1) contains four ordered adversary stages, the lab-created abilities, a shareable fact-source example, and tools for the eight required payloads. The definitions-only install passed on a new CALDERA server. APT29 payload setup, fact setup, and execution on that server still need validation; the private payload archive and real account passwords are not included in Git.
+The [APT29 Scenario 1 portability bundle](Scenarios/portable/README.md#apt29-scenario-1) contains four ordered adversary stages, the lab-created abilities, a shareable fact-source example, and tools for the eight required payloads. The definitions-only install passed on a new CALDERA server. APT29 payload setup, fact setup, and execution on that server still need validation. For mentor takeover, the [clean-clone handover](Scenarios/portable/README.md#clean-clone-handover) lists the private inputs that Git cannot recreate.
 
 ## CALDERA 5.3.0 lab installation
 
