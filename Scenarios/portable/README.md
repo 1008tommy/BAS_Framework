@@ -24,9 +24,13 @@ run needs additional inputs:
 | Exact tested `Modified-SysInternalsSuite.zip` | Absent | Preserve the private source-lab archive separately for exact replay. A new substitute changes the tested scenario and needs a new validation run. |
 
 The private archive in `portable/local/` and the full transfer ZIP in
-`Scenarios/dist/` are ignored by Git. They must be handed over separately if
-exact replay is required; create the full ZIP while the original lab files
+`Scenarios/dist/` are ignored by Git. The current workflow hands them over
+separately for exact replay; create the full ZIP while the original lab files
 are still available using the [transfer command](../README.md#create-the-transfer-package).
+This is a choice for the current mixed archive, not a Git limitation:
+individual payloads can be versioned after checking their contents and
+redistribution terms. The full archive also contains a certificate private
+key, generated agents, and third-party binaries.
 On a different CALDERA address, rebuild the agents and create new facts even
 when the old archive is available. A clean Git clone alone cannot recreate
 the tested payload bytes or private passwords. Do not mark
@@ -169,7 +173,7 @@ format; the current `audit_caldera.py` reads both formats.
 | `apt29-lab-sandcat.scr` | Build the lab agent for the destination CALDERA server. |
 | `sandcat.go-windows` | Build or stage the plain Windows agent using the destination Sandcat plugin. |
 | `dmevals.local.pfx` | Create a synthetic lab certificate and private key for the destination. |
-| `monkey.png` | Stage a benign test image. |
+| `monkey.png` | Stage the matching EMU image and inspect its contents. MITRE's [APT29 payload guide](https://github.com/mitre-attack/attack-arsenal/blob/master/adversary_emulation/APT29/Emulation_Plan/Day%201/payload_configs.md) describes a `monkey.png` with embedded PowerShell; the filename does not establish that an image is benign. |
 | `rar.exe` | Obtain the required RAR executable under its own license. |
 
 The eight source-server paths are in `payload-requirements.json`. The Windows VMs
