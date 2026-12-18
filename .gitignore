@@ -42,6 +42,7 @@ s1-*.csv
 # Local logs and backups
 *.log
 *.bak
+.archive/
 
 # Editor and operating-system files
 .vscode/

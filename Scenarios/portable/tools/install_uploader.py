@@ -1,0 +1,112 @@
+"""Check or install the one APT29 payload included in the portable bundle."""
+
+import argparse
+import hashlib
+import json
+import shutil
+from pathlib import Path
+
+from check_apt29 import HERE, checked_path, read_json, validate_local
+from patch_upload import BASE_SHA256, PATCHED_SHA256, digest, normalized_text, patch
+
+
+PORTABLE_RECORDS = HERE / "config" / "portable-payloads.json"
+
+
+def sha256(path):
+    value = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            value.update(block)
+    return value.hexdigest()
+
+
+def checked_individual_files(source_dir):
+    """Verify that only the tested upload.ps1 is staged."""
+    document = json.loads(PORTABLE_RECORDS.read_text(encoding="utf-8"))
+    records = document.get("payloads", [])
+    requirements = {item["name"]: item for item in read_json("payload-requirements.json")["payloads"]}
+    if (document.get("schema_version") != 1 or len(records) != 1
+            or not isinstance(records[0], dict) or records[0].get("name") != "upload.ps1"):
+        raise ValueError("The portable payload manifest must contain only upload.ps1")
+    if not source_dir.is_dir() or source_dir.is_symlink():
+        raise ValueError(f"Missing or unsafe payload directory: {source_dir}")
+    if {item.name for item in source_dir.iterdir()} != {"upload.ps1"}:
+        raise ValueError("Only upload.ps1 may be in the portable APT29 payload directory")
+    record = records[0]
+    expected_path = requirements["upload.ps1"]["source_path"]
+    if record.get("source_path") != expected_path:
+        raise ValueError("Portable uploader destination differs from the requirement")
+    source = source_dir / "upload.ps1"
+    if (not source.is_file() or source.is_symlink()
+            or source.stat().st_size != record.get("size")
+            or sha256(source) != record.get("sha256")):
+        raise ValueError(f"Portable uploader checksum mismatch: {source}")
+    if digest(normalized_text(source.read_bytes())) != PATCHED_SHA256:
+        raise ValueError("Portable uploader differs from the tested AgentPaw patch")
+    return source, record["sha256"], expected_path
+
+
+def install_individual_files(root, source_dir, apply):
+    validate_local()
+    if not (root / "app").is_dir():
+        raise ValueError(f"Not a CALDERA checkout: {root}")
+    source, expected_hash, destination_path = checked_individual_files(source_dir)
+    destination = checked_path(root, destination_path)
+    if destination.is_symlink():
+        raise ValueError(f"Existing uploader is a link: {destination}")
+    if not destination.exists():
+        state = "copy"
+    elif destination.is_file() and sha256(destination) == expected_hash:
+        state = "present"
+    elif destination.is_file():
+        try:
+            current = digest(normalized_text(destination.read_bytes()))
+        except (UnicodeError, ValueError):
+            current = None
+        if current == PATCHED_SHA256:
+            state = "present"
+        elif current == BASE_SHA256:
+            state = "patch"
+        else:
+            raise ValueError(f"Existing uploader differs from the tested base: {destination}")
+    else:
+        raise ValueError(f"Existing uploader is not a file: {destination}")
+    print(f"Portable uploader check passed: {state}; seven other APT29 payloads require destination setup")
+    if not apply:
+        print("Dry run only. Add --apply on the destination server after review.")
+        return
+    if state == "copy":
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with source.open("rb") as origin, destination.open("xb") as target:
+            shutil.copyfileobj(origin, target)
+        if sha256(destination) != expected_hash:
+            raise ValueError(f"Copied uploader failed verification: {destination}")
+    elif state == "patch":
+        patch(destination)
+    print(f"Uploader {state}; run verify_payloads.py after provisioning the remaining files")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    check_files = commands.add_parser("check-files", help="Verify the bundled uploader")
+    check_files.add_argument("--source-dir", required=True, type=Path)
+    install_files = commands.add_parser("install-files", help="Check or install the bundled uploader")
+    install_files.add_argument("--caldera-root", required=True, type=Path)
+    install_files.add_argument("--source-dir", required=True, type=Path)
+    install_files.add_argument("--apply", action="store_true")
+    args = parser.parse_args()
+    try:
+        if args.command == "check-files":
+            checked_individual_files(args.source_dir.expanduser().resolve())
+            print("Bundled upload.ps1 matches the pinned tested file")
+        else:
+            install_individual_files(args.caldera_root.expanduser().resolve(),
+                                     args.source_dir.expanduser().resolve(), args.apply)
+    except (OSError, ValueError, KeyError) as exc:
+        parser.exit(1, f"ERROR: {exc}\n")
+
+
+if __name__ == "__main__":
+    main()

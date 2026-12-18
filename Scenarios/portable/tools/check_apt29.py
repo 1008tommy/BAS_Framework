@@ -151,7 +151,7 @@ def validate_payloads(root):
     failures = []
     for item in read_json("payload-requirements.json")["payloads"]:
         path = checked_path(root, item["source_path"])
-        if not path.is_file():
+        if path.is_symlink() or not path.is_file():
             failures.append(f"missing payload: {item['source_path']}")
         elif path.stat().st_size == 0:
             failures.append(f"empty payload: {item['source_path']}")
@@ -168,25 +168,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--caldera-root", type=Path,
                         help="Also compare the 18 EMU ability files with this CALDERA checkout")
-    parser.add_argument("--check-payloads", action="store_true",
-                        help="Also check the eight declared payload paths and the tested upload.ps1 patch")
     args = parser.parse_args()
-    if args.check_payloads and not args.caldera_root:
-        parser.error("--check-payloads requires --caldera-root")
     counts, steps, payloads = validate_local()
     print(f"Bundle definitions valid: {steps} steps, 4 adversaries, {counts['custom']} custom abilities, {counts['emu_plugin']} EMU references")
-    print(f"Declared payload names: {payloads}; payload bytes use the separate local lab archive")
+    staged = len(read_json("portable-payloads.json")["payloads"])
+    print(f"Declared payload names: {payloads}; {staged} staged individually, {payloads - staged} require destination setup")
     if args.caldera_root:
         root = args.caldera_root.expanduser().resolve()
         failures = validate_emu(root)
         if failures:
             raise SystemExit("EMU reference check failed:\n" + "\n".join(failures))
         print("EMU reference check passed: 18/18 files match the source server hashes")
-        if args.check_payloads:
-            failures = validate_payloads(root)
-            if failures:
-                raise SystemExit("Payload check failed:\n" + "\n".join(failures))
-            print("Payload check passed: 8/8 declared paths exist and upload.ps1 has the tested AgentPaw patch")
 
 
 if __name__ == "__main__":

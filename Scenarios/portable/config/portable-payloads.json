@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "payloads": [
+    {
+      "name": "upload.ps1",
+      "source_path": "plugins/emu/payloads/upload.ps1",
+      "sha256": "a76be8ee7b52657af8e50d4f1bc5242d5daeaeff36ca21959a602b6aee39587a",
+      "size": 4432
+    }
+  ]
+}

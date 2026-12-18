@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "status": "definitions_and_payload_manifest_verified_clean_server_pending",
-  "note": "All 30 original ability definitions and eight source payload locations were verified. Twelve custom definitions and four profiles are bundled; 18 EMU definitions are pinned by hash. The uploader patch is reproducible, but payload bytes, fact values, and clean-server execution are not bundled or verified.",
+  "status": "definitions_verified_full_run_pending",
+  "note": "All 30 original ability definitions and eight source payload locations were verified. Twelve custom definitions and four profiles are bundled; 18 EMU definitions are pinned by hash. The edited uploader is bundled, while seven other payloads and private fact values must be supplied on the destination server. Full APT29 execution on a clean server remains unverified.",
   "stages": [
     {
       "stage": 1,

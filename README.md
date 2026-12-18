@@ -17,7 +17,7 @@ Open `automation\dashboard\index.html` to view the generated report. See the [au
 
 The [APT29 lab setup guide](docs/apt29-isolated-lab-setup.md) lists the network, domain, Wazuh, SentinelOne, snapshot, APT29 file, and collection steps, plus troubleshooting checks. The installation notes below cover a new CALDERA server.
 
-The [APT29 Scenario 1 portability bundle](Scenarios/portable/README.md#apt29-scenario-1) contains four ordered adversary stages, the lab-created abilities, a shareable fact-source example, and tools for the eight required payloads. The definitions-only install passed on a new CALDERA server. APT29 payload setup, fact setup, and execution on that server still need validation. For mentor takeover, the [clean-clone handover](Scenarios/portable/README.md#clean-clone-handover) lists the private inputs that Git cannot recreate.
+The [APT29 Scenario 1 portability bundle](Scenarios/portable/README.md#apt29-scenario-1) contains four ordered adversary stages, the lab-created abilities, the edited `upload.ps1`, a shareable fact-source example, and a check for all required payloads. A definitions-only install passed on a new CALDERA server. Full APT29 payload setup, fact setup, and execution there still need validation. The [clean-clone handover](Scenarios/portable/README.md#clean-clone-handover) lists the remaining inputs.
 
 ## CALDERA 5.3.0 lab installation
 
@@ -86,7 +86,7 @@ The new VMware test used Ubuntu 26.04. If that VM freezes during startup, power 
 
 - **`Unable to import 'pyminizip'` / `Error enabling plugin=emu`:** Stop CALDERA, run `~/caldera/venv/bin/python -m pip install -r ~/caldera/plugins/emu/requirements.txt`, verify with `~/caldera/venv/bin/python -c "import pyminizip"`, then restart. A later `Enabled plugin: emu` log line alone does not prove its startup step succeeded; check that the error is gone.
 - **`Error importing plugin=builder, No module named 'docker'`:** This is separate from EMU. Builder is not needed for the scenario definitions install.
-- **Portable profiles:** Follow the [server-side definitions-only import](Scenarios/README.md#test-definitions-without-the-private-apt29-zip). Its first `install` command is a dry run; stop CALDERA with **Ctrl+C** before repeating it with `--apply`, then restart.
+- **Portable profiles:** Follow the [Git-clone install](Scenarios/README.md#install-from-a-git-clone). Its first `install` command is a dry run; stop CALDERA with **Ctrl+C** before repeating it with `--apply`, then restart.
 
 CALDERA installation and configuration references: [v5.3.0 installation guide](https://caldera.readthedocs.io/en/5.3.0/Installing-Caldera.html) and [server configuration](https://caldera.readthedocs.io/en/5.3.0/Server-Configuration.html).
 

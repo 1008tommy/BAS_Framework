@@ -1,17 +1,16 @@
 # CALDERA lab scenarios
 
-**Port all nine profiles together:** use the [server-side definitions import](#test-definitions-without-the-private-apt29-zip), or [package them](#create-the-transfer-package) for an offline transfer. Both include the four APT29 stages alongside the five smaller scenarios. The installer checks the required Stockpile, EMU, and Sandcat files before copying.
+**Port all nine profiles together:** use the [Git checkout](#install-from-a-git-clone), or [package them](#create-the-transfer-package) for an offline transfer. Both include the four APT29 stages alongside the five smaller scenarios. The installer checks the required Stockpile, EMU, and Sandcat files before copying.
 
 All nine original adversary exports are together in [exports](exports/): five
 small scenario YAML files and four APT29 files named after their stage.
 
 The [APT29 Scenario 1 portability bundle](portable/README.md#apt29-scenario-1) has
 four adversary definitions, 12 custom abilities, a shareable fact-source
-example, and tools for the eight lab payloads. The definitions-only install
-passed on a new CALDERA server; APT29 payload setup, facts, and execution
-remain unverified there. For a mentor starting from Git alone, read the
-[clean-clone handover](portable/README.md#clean-clone-handover): the tested
-private payload archive and real fact values are absent from Git.
+example, the edited `upload.ps1`, and a check for the other seven payload
+requirements. A definitions-only install passed on a new CALDERA server;
+APT29 payload setup, facts, and execution remain unverified there. For a mentor
+starting from Git alone, read the [clean-clone handover](portable/README.md#clean-clone-handover).
 The installable YAML for all nine profiles and the APT29 support files are
 together under `portable/`.
 
@@ -22,7 +21,7 @@ These five profiles simulate small, repeatable techniques on an isolated Windows
 `Scenarios/port.py` packages and installs the five smaller lab scenarios and
 all four APT29 S1 stage profiles together. The package contains nine adversary
 profiles, 27 custom abilities, the Thief-Lab fact source, the small delivery
-script, and, by default, the eight-file APT29 payload archive. The 18 other
+script, and the edited APT29 uploader. The 18 other
 APT29 abilities must come from a compatible EMU plugin; the installer checks
 their exact hashes.
 
@@ -35,21 +34,23 @@ Set-Location 'C:\Users\darre\Documents\BASFramework'
 python .\Scenarios\port.py package
 ```
 
-This creates `Scenarios/dist/caldera-scenarios.zip`. It is ignored by Git and
-contains lab agents, a private key, and third-party RAR. If the local APT29
-fact source exists, it is also included and contains passwords and VM-specific
-values. Transfer the ZIP only to the authorized isolated lab. Run `package
---without-facts` to omit the private fact source. The output path must not
-already exist; add `--force` to replace an older package after the new ZIP is built.
+This creates `Scenarios/dist/caldera-scenarios.zip`. `dist/` is generated and
+Git-ignored; delete it after transfer and rerun the command whenever a new ZIP
+is needed. The ZIP contains only the edited
+APT29 `upload.ps1` payload. The PFX private key, private fact values, and
+generated agents are always excluded. The output path must not already
+exist; add `--force` to replace an older package after the new ZIP is built.
+Provision the other seven APT29 payloads on the destination CALDERA server
+and run the [payload check](portable/README.md#verify-all-required-payloads).
 
-### Test definitions without the private APT29 ZIP
+### Install from a Git clone
 
 On the new Ubuntu CALDERA server, clone this repository and check the profiles
-directly. This avoids downloading the private payload ZIP to the Windows laptop:
+and the bundled uploader directly:
 
 ```bash
 git clone --depth 1 https://github.com/1008tommy/BAS_Framework.git "$HOME/BASFramework"
-~/caldera/venv/bin/python ~/BASFramework/Scenarios/port.py install --definitions-only --caldera-root ~/caldera
+~/caldera/venv/bin/python ~/BASFramework/Scenarios/port.py install --caldera-root ~/caldera
 ```
 
 If the repository is already cloned there, run `git -C ~/BASFramework pull --ff-only`
@@ -61,32 +62,31 @@ the 18 pinned EMU abilities. If it passes, press **Ctrl+C** in the terminal
 running CALDERA, then install:
 
 ```bash
-~/caldera/venv/bin/python ~/BASFramework/Scenarios/port.py install --definitions-only --caldera-root ~/caldera --apply
+~/caldera/venv/bin/python ~/BASFramework/Scenarios/port.py install --caldera-root ~/caldera --apply
 ```
 
 Restart CALDERA with the same server command from the [installation guide](../README.md#caldera-530-lab-installation), then confirm the nine profiles appear.
-This installs nine profiles, 27 custom abilities, the Thief-Lab source, and
-the small `lab-note.ps1` delivery script. The APT29 stages appear but cannot
-run until their eight payload requirements and lab facts are supplied. Some
-payloads may already exist in EMU or Sandcat; create destination-specific
-agents and a synthetic certificate on the Ubuntu server. If its EMU
-`upload.ps1` matches the tested base, apply the uploader change there:
+This installs nine profiles, 27 custom abilities, the Thief-Lab source, the
+small `lab-note.ps1` delivery script, and the edited APT29 uploader.
+The APT29 stages still need the other payload requirements and lab facts.
+Some files may already exist in EMU or Sandcat; create destination-specific
+agents and a synthetic certificate on the Ubuntu server. The installer uses
+the versioned uploader, or patches a matching unmodified EMU uploader.
+Check all eight required payloads after provisioning:
 
 ```bash
-~/caldera/venv/bin/python ~/BASFramework/Scenarios/portable/tools/patch_upload.py ~/caldera/plugins/emu/payloads/upload.ps1
-~/caldera/venv/bin/python ~/BASFramework/Scenarios/portable/tools/check_apt29.py --caldera-root ~/caldera --check-payloads
+~/caldera/venv/bin/python ~/BASFramework/Scenarios/portable/tools/verify_payloads.py --caldera-root ~/caldera
 ```
 
-The second command lists any remaining missing payloads. The first command
-refuses an unrecognized uploader version and saves a backup before changing
-it. See the [APT29 payload inventory](portable/README.md#payload-inventory-and-uploader-patch)
-for the other seven paths. Create the private APT29 facts on Ubuntu and pass
+The command lists each present or missing payload. See the
+[APT29 payload inventory](portable/README.md#payload-inventory-and-uploader-patch)
+for the remaining paths. Create the private APT29 facts on Ubuntu and pass
 `--facts-file` to both the dry run and `--apply` commands when ready to run
 APT29; see [Create the seven lab facts](portable/README.md#create-the-seven-lab-facts).
 To test the transfer ZIP itself, run
 `python .\Scenarios\port.py package --definitions-only --force`
 on Windows. It creates `Scenarios/dist/caldera-scenarios-definitions.zip`
-without the private APT29 payloads or facts; use the `verify` and `install`
+without the APT29 uploader; use the `verify` and `install`
 steps below after transferring it.
 
 ### Install on the new CALDERA server
@@ -104,16 +104,16 @@ unzip caldera-scenarios.zip -d bas-transfer
 ```
 
 For a definitions-only ZIP, substitute `caldera-scenarios-definitions.zip` in
-the `unzip` command; the installer reads its manifest and skips APT29 payloads
-and private facts.
+the `unzip` command; the installer reads its manifest and skips the
+versioned APT29 uploader. Private facts are never packaged.
 The first `install` command checks dependencies, file conflicts, payload
 checksums (full package only), and EMU ability hashes without copying. `--apply` installs the nine
 profiles and associated files. It refuses conflicting destination files. For
 known earlier versions of the five smaller scenarios, add `--upgrade` to both
 install commands.
 
-If the private APT29 facts were excluded or the destination lab uses different
-VM credentials or addresses, create a new source:
+The default package excludes private APT29 facts. Create a new source with the
+destination lab's credentials and addresses:
 
 ```bash
 ~/caldera/venv/bin/python bas-transfer/Scenarios/portable/tools/make_fact_source.py \
