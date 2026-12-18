@@ -11,6 +11,28 @@ server, clone the repository and use the
 [definitions-only import](../README.md#test-definitions-without-the-private-apt29-zip).
 The private APT29 ZIP does not need to pass through a Windows laptop.
 
+## Clean-clone handover
+
+A mentor cloning this repository can install all nine profile definitions and
+run the five smaller scenarios after preparing their Windows lab. A full APT29
+run needs additional inputs:
+
+| Input | Clean clone | Mentor action |
+| --- | --- | --- |
+| APT29 fact source | Example values only | Run `tools/make_fact_source.py` on the destination server and enter that lab's accounts, passwords, share, and session ID. |
+| Eight APT29 payloads | Names and expected paths only | Run `tools/check_apt29.py --caldera-root ~/caldera --check-payloads`; provision the missing files using the [inventory below](#payload-inventory-and-uploader-patch). |
+| Exact tested `Modified-SysInternalsSuite.zip` | Absent | Preserve the private source-lab archive separately for exact replay. A new substitute changes the tested scenario and needs a new validation run. |
+
+The private archive in `portable/local/` and the full transfer ZIP in
+`Scenarios/dist/` are ignored by Git. They must be handed over separately if
+exact replay is required; create the full ZIP while the original lab files
+are still available using the [transfer command](../README.md#create-the-transfer-package).
+On a different CALDERA address, rebuild the agents and create new facts even
+when the old archive is available. A clean Git clone alone cannot recreate
+the tested payload bytes or private passwords. Do not mark
+APT29 as portable end to end until the eight payload checks, fact check, and
+a test operation pass on the destination server.
+
 Stockpile is a core CALDERA plugin that supplies abilities, parsers, requirements, facts, and the atomic planner used by these profiles. This bundle requires it; the `install_bundle.py` script checks that its directory exists. On a Git checkout of CALDERA, check and initialize the pinned submodule before installing the bundle:
 
 ```bash
