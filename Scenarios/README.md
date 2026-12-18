@@ -14,6 +14,19 @@ git clone --depth 1 https://github.com/1008tommy/BAS_Framework.git ~/BASFramewor
 
 If BASFramework already exists, run git -C ~/BASFramework pull --ff-only instead.
 
+#### Check CALDERA and plugin versions
+
+Run on the destination CALDERA server:
+
+~~~bash
+git -C ~/caldera describe --tags --exact-match HEAD
+git -C ~/caldera submodule status -- plugins/stockpile plugins/emu plugins/sandcat
+~~~
+
+Expect tag `5.3.0` and a leading space on each plugin line (`+` different commit, `-` uninitialized, `U` conflict). The laptop matched EMU `fdb0bab`, Sandcat `0a35cd5`, and Stockpile `08f37d8`.
+
+Confirm the plugins start without errors. The install dry check also compares all 18 APT29 EMU ability files.
+
 For APT29, create the destination lab's seven facts before installing. Skip this step and omit --facts-file below if installing only the five smaller scenarios.
 
 ~~~bash
