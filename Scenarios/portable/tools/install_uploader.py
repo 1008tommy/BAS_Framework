@@ -1,7 +1,6 @@
 """Check or install the one APT29 payload included in the portable bundle."""
 
 import argparse
-import hashlib
 import json
 import os
 import shutil
@@ -9,8 +8,9 @@ import stat
 import tempfile
 from pathlib import Path
 
-from check_apt29 import HERE, checked_path, read_json, validate_local
-from patch_upload import BASE_SHA256, PATCHED_SHA256, digest, normalized_text, patch
+from check_apt29 import (BASE_SHA256, PATCHED_SHA256, HERE, checked_path,
+                         digest, file_sha256 as sha256, normalized_text, read_json,
+                         validate_local)
 
 
 PORTABLE_RECORDS = HERE / "config" / "portable-payloads.json"
@@ -18,14 +18,38 @@ PORTABLE_RECORDS = HERE / "config" / "portable-payloads.json"
 # final newline differ from the source lab's base; the user's full diff showed
 # only those formatting differences and the intended AgentPaw additions.
 DESTINATION_BASE_SHA256 = "f0fb08fa2336c2241348e33d1145088ac1ab284442c28dc3c03e5bf4da3c6d97"
+OLD_PARAMETER = "[System.Management.Automation.PSCredential]$Credential"
+NEW_PARAMETER = OLD_PARAMETER + ",\n        [string]$AgentPaw"
+HEADER = ("        if ($AgentPaw) {\n"
+          "            $httpClient.DefaultRequestHeaders.Add('X-Request-ID', $AgentPaw)\n"
+          "        }\n")
+ANCHOR = "        $httpClient.Timeout = 18000000000"
 
 
-def sha256(path):
-    value = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            value.update(block)
-    return value.hexdigest()
+def patch(path):
+    """Patch only the exact source-lab uploader base, retaining a backup."""
+    raw = path.read_bytes()
+    text = normalized_text(raw)
+    current = digest(text)
+    if current == PATCHED_SHA256:
+        return
+    if current != BASE_SHA256:
+        raise ValueError("Uploader does not match the tested base")
+    if text.count(OLD_PARAMETER) != 1 or text.count(ANCHOR) != 1:
+        raise ValueError("Expected uploader insertion point is missing")
+    updated = text.replace(OLD_PARAMETER, NEW_PARAMETER, 1).replace(ANCHOR, HEADER + ANCHOR, 1)
+    if digest(updated) != PATCHED_SHA256:
+        raise ValueError("Patched uploader differs from the tested file")
+    backup = path.with_name(path.name + ".before-agent-paw")
+    if backup.exists() or backup.is_symlink():
+        raise ValueError(f"Uploader backup already exists: {backup}")
+    with path.open("rb") as original, backup.open("xb") as saved:
+        shutil.copyfileobj(original, saved)
+    newline = "\r\n" if b"\r\n" in raw else "\n"
+    encoded = updated.replace("\n", newline).encode("utf-8")
+    if raw.startswith(b"\xef\xbb\xbf"):
+        encoded = b"\xef\xbb\xbf" + encoded
+    path.write_bytes(encoded)
 
 
 def checked_individual_files(source_dir):
@@ -85,7 +109,7 @@ def install_individual_files(root, source_dir, apply):
     backup = destination.with_name(destination.name + ".before-agent-paw")
     if state == "replace" and (backup.exists() or backup.is_symlink()):
         raise ValueError(f"Uploader backup already exists: {backup}")
-    print(f"Portable uploader check passed: {state}; seven other APT29 payloads require destination setup")
+    print(f"Portable uploader check passed: {state}; check the other payloads with port.py payloads")
     if not apply:
         print("Dry run only. Add --apply on the destination server after review.")
         return
@@ -111,7 +135,7 @@ def install_individual_files(root, source_dir, apply):
             os.replace(temporary, destination)
         finally:
             temporary.unlink(missing_ok=True)
-    print(f"Uploader {state}; run verify_payloads.py after provisioning the remaining files")
+    print(f"Uploader {state}; run port.py payloads after provisioning the remaining files")
 
 
 def main():

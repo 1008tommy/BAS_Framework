@@ -1,5 +1,5 @@
 {
-  "note": "Known nonsecret defaults for this lab. facts.example.yml is the shareable CALDERA source with example123 passwords. Verify the VM2 session ID before running; make_fact_source.py prompts for real passwords and creates a private source.",
+  "note": "Known nonsecret defaults for this lab. facts.example.yml is the shareable CALDERA source with example123 passwords. Verify the VM2 session ID before running; port.py facts prompts for real passwords and creates a private source.",
   "facts": [
     {"trait": "profile_user", "stages": [2, 4], "value": "TestAccount1", "meaning": "Windows profile folder name for the executing VM1 account"},
     {"trait": "pivot_machine_hostname", "stages": [2], "value": "NASHUA", "meaning": "Hostname of the VM2 target"},

@@ -76,10 +76,12 @@ replaces the exact clean EMU variant verified on the new Ubuntu VM.
 Check all eight required payloads after provisioning:
 
 ```bash
-~/caldera/venv/bin/python ~/BASFramework/Scenarios/portable/tools/verify_payloads.py --caldera-root ~/caldera
+~/caldera/venv/bin/python ~/BASFramework/Scenarios/port.py payloads --caldera-root ~/caldera
 ```
 
-The command lists each present or missing payload. See the
+The command lists each present or missing payload and compares five reusable
+files against the original server hashes bundled with the port. See the
+[payload comparison guide](portable/README.md#compare-payloads-with-the-original-server). See the
 [APT29 payload inventory](portable/README.md#payload-inventory-and-uploader-patch)
 for the remaining paths. Create the private APT29 facts on Ubuntu and pass
 `--facts-file` to both the dry run and `--apply` commands when ready to run
@@ -117,7 +119,7 @@ The default package excludes private APT29 facts. Create a new source with the
 destination lab's credentials and addresses:
 
 ```bash
-~/caldera/venv/bin/python bas-transfer/Scenarios/portable/tools/make_fact_source.py \
+~/caldera/venv/bin/python bas-transfer/Scenarios/port.py facts \
   --output "$HOME/apt29-s1-lab-facts.yml"
 ```
 

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "algorithm": "sha256",
+  "files": {
+    "Get-Screenshot.ps1": "7d964c329ffd9d299efd6c90a105ebf0f2c64bf644ee3f4350921f34c7292173",
+    "Modified-SysInternalsSuite.zip": "3ad78d4e3d8fc646d00a8a692c46c5fc8ff2c714d42f658f64235430b7db3abf",
+    "monkey.png": "a24bc4c50c379a50df193fc747a70e5f3f66a40007635858ef2a755fa86244e8",
+    "rar.exe": "26d9212ec8dbca45383eb95ec53c05357851bd7529fa0761d649f62e90c4e9fd",
+    "upload.ps1": "a76be8ee7b52657af8e50d4f1bc5242d5daeaeff36ca21959a602b6aee39587a"
+  }
+}

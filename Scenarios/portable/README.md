@@ -5,16 +5,15 @@ This folder holds the five smaller Windows lab profiles and the [four-stage APT2
 The shared `abilities/`, `adversaries/`, and `sources/` directories contain the
 installable CALDERA definitions. `config/` holds the APT29 manifest, source
 inventory, payload requirements, and fact templates. `tools/` holds the
-validation, installation, and fact-source scripts. `required-payloads/apt29/`
+validation and installation scripts. `required-payloads/apt29/`
 holds the edited APT29 uploader. `local/` holds a private fact source and an
 optional local test fixture; it is ignored by Git and is not packaged. On a new Ubuntu server, clone the repository
 and use the [Git-clone install](../README.md#install-from-a-git-clone).
 
 `sources/` contains the installable Thief-Lab source. APT29 uses the shareable
 templates in `config/facts.example.*`; create its source with
-`tools/make_fact_source.py` on the destination server so private values stay out
-of the port. The scripts in `tools/` are used by the current package, install,
-fact-source creation, and payload checks.
+`port.py facts` on the destination server so private values stay out of the
+port. The scripts in `tools/` are used by package and install checks.
 
 ## Clean-clone handover
 
@@ -24,11 +23,11 @@ run needs additional inputs:
 
 | Input | Clean clone | Mentor action |
 | --- | --- | --- |
-| APT29 fact source | Example values only | Run `tools/make_fact_source.py` on the destination server and enter that lab's accounts, passwords, share, and session ID. |
+| APT29 fact source | Example values only | Run `port.py facts` on the destination server and enter that lab's accounts, passwords, share, and session ID. |
 | Edited `upload.ps1` | Included in the port | The installer copies it, patches the tested original base, or backs up and replaces the exact clean EMU variant verified on the new Ubuntu VM. |
 | `Modified-SysInternalsSuite.zip`, `monkey.png`, `rar.exe`, `Get-Screenshot.ps1` | Not included | Supply the compatible files on the destination server. Historical copies are kept outside the port in a Git-ignored archive. |
 | `apt29-lab-sandcat.scr`, `sandcat.go-windows` | Not included | Build the agents for the destination CALDERA server. The first-stage lab ability creates the RTLO filename when it runs. |
-| `dmevals.local.pfx` | Excluded | Generate a new lab certificate and private key on the destination server. |
+| `dmevals.local.pfx` | Excluded | Generate a new lab certificate and private key on the destination server. APT29 Step 2's `Credentials In Files (T1081) - Private Keys Extraction` ability imports it before running `Get-PrivateKeys`. |
 
 The edited uploader is checked by SHA-256 during packaging and install.
 The transfer ZIP includes this one APT29 payload and always excludes the PFX
@@ -63,7 +62,7 @@ install its requirements in CALDERA's venv as shown in the [setup guide](../../R
 
 After installation, restart CALDERA. For Thief-Lab, select the bundled
 `Thief-Lab` fact source and use synthetic data under `C:\BASLab`. For APT29,
-select the lab fact source created by `tools/make_fact_source.py` and run the
+select the lab fact source created by `port.py facts` and run the
 four stages on their intended agents in order. See [the APT29 section](#apt29-scenario-1) for
 payload and endpoint preparation details.
 
@@ -149,12 +148,33 @@ After installing the port and provisioning the other payloads on the new
 CALDERA server, run:
 
 ```bash
-~/caldera/venv/bin/python ~/BASFramework/Scenarios/portable/tools/verify_payloads.py --caldera-root ~/caldera
+~/caldera/venv/bin/python ~/BASFramework/Scenarios/port.py payloads --caldera-root ~/caldera
 ```
 
-The checker lists all eight required paths, reports missing or empty files, and
-verifies the edited uploader. It does not establish that the other seven files
-have the correct contents or that their abilities will execute successfully.
+The checker lists all eight required paths, reports missing or empty files,
+and compares the five reusable files below with the original server. It checks
+the two generated agents and lab certificate for presence only. These checks
+do not establish that every ability executes successfully.
+
+#### Compare payloads with the original server
+
+The original CALDERA server's hashes are bundled in
+`config/apt29-payload-reference.json`. The original server does not need this
+repository. On the new CALDERA server, run:
+
+```bash
+~/caldera/venv/bin/python ~/BASFramework/Scenarios/port.py payloads \
+  --caldera-root ~/caldera
+```
+
+The command reports `MATCH` or `DIFFERENT` for each of the five reusable files.
+Use `--reference PATH` only when comparing with a different source server.
+The comparison requires byte-for-byte matches for `Get-Screenshot.ps1`,
+`Modified-SysInternalsSuite.zip`, `monkey.png`, `rar.exe`, and `upload.ps1`.
+It checks the generated Sandcat agents and lab `.pfx` for presence only: their
+bytes should be specific to the new server or lab. The reference contains file
+names and hashes, no payload bytes or private key. Matching hashes still do
+not prove that an ability executes successfully.
 
 ### Create the seven lab facts
 
@@ -167,7 +187,7 @@ passwords and is ignored by Git.
 For the new lab, create a fresh source **on Ubuntu** and answer its prompts:
 
 ```bash
-~/caldera/venv/bin/python ~/BASFramework/Scenarios/portable/tools/make_fact_source.py --output ~/apt29-s1-lab-facts.yml
+~/caldera/venv/bin/python ~/BASFramework/Scenarios/port.py facts --output ~/apt29-s1-lab-facts.yml
 ~/caldera/venv/bin/python ~/BASFramework/Scenarios/port.py install --definitions-only --caldera-root ~/caldera --facts-file ~/apt29-s1-lab-facts.yml
 ```
 
@@ -186,7 +206,7 @@ outside Git; a definitions-only install without `--facts-file` omits it.
 The combined port command validates all nine lab profiles and 27 custom
 abilities. The installer also checks the 18 pinned EMU definitions. The full
 package installer checks the bundled APT29 uploader; `--definitions-only` intentionally skips that
-check. Use `verify_payloads.py --caldera-root ~/caldera`
+check. Use `port.py payloads --caldera-root ~/caldera`
 before claiming APT29 is ready to run.
 
 `tools/check_apt29.py` validates the four APT29 profiles, all 30 source

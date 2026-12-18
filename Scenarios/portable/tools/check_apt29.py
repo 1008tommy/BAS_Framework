@@ -8,16 +8,35 @@ from pathlib import Path, PurePosixPath
 
 import yaml
 
-from patch_upload import BASE_SHA256, PATCHED_SHA256, digest, normalized_text
-
 
 HERE = Path(__file__).resolve().parent.parent
 PORTABLE = HERE
 SCENARIOS = HERE.parent
+BASE_SHA256 = "5467470f50f17997630e504b5f77e9b0ebb58329c82482ac3bd6e41152573787"
+PATCHED_SHA256 = "6c690cc2f0d480de66413b4845dd09d8d918cc766572fc46d93d0fcdf21a8776"
+
+
+def normalized_text(raw):
+    text = raw.decode("utf-8-sig").replace("\r\n", "\n")
+    if "\r" in text:
+        raise ValueError("Mixed or unsupported line endings")
+    return text
+
+
+def digest(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def read_json(name):
     return json.loads((HERE / "config" / name).read_text(encoding="utf-8"))
+
+
+def file_sha256(path):
+    value = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            value.update(block)
+    return value.hexdigest()
 
 
 def source_text_sha256(path):
@@ -172,7 +191,7 @@ def main():
     counts, steps, payloads = validate_local()
     print(f"Bundle definitions valid: {steps} steps, 4 adversaries, {counts['custom']} custom abilities, {counts['emu_plugin']} EMU references")
     staged = len(read_json("portable-payloads.json")["payloads"])
-    print(f"Declared payload names: {payloads}; {staged} staged individually, {payloads - staged} require destination setup")
+    print(f"Declared payload names: {payloads}; {staged} bundled, {payloads - staged} checked on the destination")
     if args.caldera_root:
         root = args.caldera_root.expanduser().resolve()
         failures = validate_emu(root)

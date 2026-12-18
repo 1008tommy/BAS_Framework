@@ -30,6 +30,11 @@ def test_combined_package():
             expected = {"Scenarios/portable/required-payloads/apt29/" + item["name"]
                         for item in pins["payloads"]}
             assert {name for name in names if "/required-payloads/apt29/" in name} == expected
+            bundled_tools = {Path(name).name for name in names
+                             if name.startswith("Scenarios/portable/tools/") and name.endswith(".py")}
+            assert bundled_tools == {"check_apt29.py", "check_bundle.py", "install_bundle.py",
+                                     "install_definitions.py", "install_uploader.py"}
+            assert "Scenarios/portable/config/apt29-payload-reference.json" in names
             assert not any(".pfx" in name or "/local/" in name for name in names)
             archive.extractall(base / "transfer")
         transfer = base / "transfer" / "Scenarios"
@@ -41,13 +46,20 @@ def test_combined_package():
         exports = [name for name in manifest["files"]
                    if name.startswith("Scenarios/exports/") and name.endswith(".yaml")]
         assert len(exports) == 9 and all(name.count("/") == 2 for name in exports)
+        sys.path.insert(0, str(HERE))
+        import port as port_module
+        template = json.loads((HERE / "portable" / "config" / "facts.example.json")
+                              .read_text(encoding="utf-8"))["facts"]
+        values = {item["trait"]: item["value"] or "synthetic-password" for item in template}
+        facts = port_module.make_fact_document(values)
+        assert len(facts["facts"]) == 7 and all(item["score"] == 1 for item in facts["facts"])
 
         # Reproduce the exact clean EMU uploader observed on the new Ubuntu VM.
         # The installer must accept it, preserve a backup, and install the
         # pinned uploader without accepting an arbitrary existing script.
         sys.path.insert(0, str(HERE / "portable" / "tools"))
-        from patch_upload import ANCHOR, HEADER, NEW_PARAMETER, OLD_PARAMETER, normalized_text
-        from install_uploader import DESTINATION_BASE_SHA256
+        from check_apt29 import normalized_text
+        from install_uploader import ANCHOR, HEADER, NEW_PARAMETER, OLD_PARAMETER, DESTINATION_BASE_SHA256
         bundled = transfer / "portable" / "required-payloads" / "apt29" / "upload.ps1"
         original = normalized_text(bundled.read_bytes()).replace(NEW_PARAMETER, OLD_PARAMETER, 1)
         original = original.replace(HEADER + ANCHOR, ANCHOR, 1)
@@ -73,6 +85,34 @@ def test_combined_package():
                                   capture_output=True, text=True)
         assert rejected.returncode and "differs from the tested bases" in rejected.stderr
         assert uploader.read_text(encoding="utf-8") == "unknown uploader"
+
+        uploader.write_bytes(bundled.read_bytes())
+        requirements = json.loads((transfer / "portable" / "config" / "payload-requirements.json")
+                                  .read_text(encoding="utf-8"))["payloads"]
+        for item in requirements:
+            if item["name"] == "upload.ps1":
+                continue
+            target = uploader_root.joinpath(*item["source_path"].split("/"))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(("fixture for " + item["name"]).encode("utf-8"))
+        reference = base / "payload-reference.json"
+        payload_args = (transfer / "port.py", "payloads", "--caldera-root", uploader_root)
+        default_check = subprocess.run([sys.executable, *map(str, payload_args)],
+                                       capture_output=True, text=True)
+        assert default_check.returncode and "DIFFERENT monkey.png" in default_check.stdout
+        run(*payload_args, "--write-reference", reference)
+        recorded = json.loads(reference.read_text(encoding="utf-8"))["files"]
+        assert set(recorded) == {"Get-Screenshot.ps1", "Modified-SysInternalsSuite.zip",
+                                 "monkey.png", "rar.exe", "upload.ps1"}
+        run(*payload_args, "--reference", reference)
+        pfx = uploader_root / "plugins" / "emu" / "payloads" / "dmevals.local.pfx"
+        pfx.write_bytes(b"different generated lab certificate")
+        run(*payload_args, "--reference", reference)
+        monkey = uploader_root / "plugins" / "emu" / "payloads" / "monkey.png"
+        monkey.write_bytes(b"different reusable payload")
+        mismatch = subprocess.run([sys.executable, *map(str, payload_args), "--reference", str(reference)],
+                                  capture_output=True, text=True)
+        assert mismatch.returncode and "DIFFERENT monkey.png" in mismatch.stdout
 
         if not source_archive.is_file():
             print("OK: package verified; local EMU ability source unavailable for installer smoke test")
