@@ -17,6 +17,8 @@ config.json
 !.env.example
 *.pem
 *.key
+*.pfx
+*.p12
 known_hosts
 
 # Collected evidence and generated results

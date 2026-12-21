@@ -1,0 +1,17 @@
+{
+  "scenario": "apt29-s1-step-4",
+  "name": "APT29 S1 Step 4 - VM1 Final Steps",
+  "evaluation_objective": "Run the final APT29 persistence, cleanup, and reboot abilities on SCRANTON.",
+  "adversary_id": "9c06551e-4f5a-4149-8cc5-90c06eeca8b0",
+  "planner": "atomic",
+  "source_name": "APT29 S1 Lab Facts",
+  "source_config_key": "apt29_source_name",
+  "required_fact_traits": ["profile_user", "profile_user_password"],
+  "target_host": "SCRANTON",
+  "target_group": "rtlo_group",
+  "operation_timeout_seconds": 1200,
+  "obfuscator": "plain-text",
+  "jitter": "2/8",
+  "expected_techniques": ["T1037.005", "T1070.004", "T1529"],
+  "launch_note": "Requires the SCRANTON rtlo_group agent and current lab facts. The final ability can reboot SCRANTON."
+}

@@ -1,6 +1,7 @@
 """Focused checks for dashboard launch and runner failure reporting."""
 import argparse
 import copy
+from contextlib import redirect_stdout
 import shutil
 import subprocess
 import io
@@ -20,6 +21,48 @@ import reporting.serve_dashboard as serve_dashboard
 
 
 class RunnerFlowTests(unittest.TestCase):
+    def test_apt29_stage_uses_its_own_host_and_group(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "config.json"
+            config.write_text(json.dumps({"caldera_url": "http://lab:8888", "windows_host": "SCRANTON"}))
+            args = argparse.Namespace(config=config,
+                specs=[run_scenario.HERE / "scenarios" / "apt29-s1-step-3.json"], collect=False)
+            with patch.dict(os.environ, {"BAS_CALDERA_KEY": "synthetic-test-key"}), \
+                 patch.object(run_scenario, "Caldera") as caldera, \
+                 patch.object(run_scenario, "check_target") as target, \
+                 patch.object(run_scenario, "run_one", return_value=("operation-id", "finished", True)) as launch:
+                caldera.return_value.health.return_value = True
+                run_scenario.run(args)
+            target.assert_called_once_with(caldera.return_value.agents.return_value,
+                                           "day-1-lateral-movement", "NASHUA")
+            self.assertEqual(launch.call_args.args[2:4], ("day-1-lateral-movement", "NASHUA"))
+
+    def test_fact_validation_does_not_log_private_values(self):
+        spec = {"scenario": "apt29-s1-step-2", "source_name": "APT29 S1 Lab Facts",
+                "required_fact_traits": ["pivot.auth.password"]}
+        client = Mock()
+        client.get.return_value = [{"id": "facts-id", "name": "APT29 S1 Lab Facts",
+                                    "facts": [{"trait": "pivot.auth.password", "value": "private-test-value"}]}]
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(run_scenario.resolve_source(client, spec), "facts-id")
+        self.assertIn("pivot.auth.password verified", output.getvalue())
+        self.assertNotIn("private-test-value", output.getvalue())
+
+    def test_apt29_source_override_and_stage_timeout(self):
+        spec = run_scenario.load_spec(run_scenario.HERE / "scenarios" / "apt29-s1-step-2.json")
+        client = Mock()
+        client.adversary.return_value = {"name": spec["name"]}
+        client.planner_id.return_value = "planner-id"
+        client.create_operation.return_value = {"id": "operation-id", "source": {"id": "source-id"}}
+        client.operation_links.return_value = []
+        with patch.object(run_scenario, "resolve_source", return_value="source-id") as source, \
+             patch.object(run_scenario, "wait_for_operation", return_value=({}, "finished")) as wait:
+            run_scenario.run_one(client, spec, "rtlo_group", "SCRANTON",
+                                 {"apt29_source_name": "My APT29 Facts"})
+        self.assertEqual(source.call_args.args[1]["source_name"], "My APT29 Facts")
+        self.assertEqual(wait.call_args.args[2], 3600)
+
     def run_with(self, operation_result, collector_code, builder_code=0):
         with tempfile.TemporaryDirectory() as directory:
             config = Path(directory) / "config.json"
@@ -60,6 +103,59 @@ class RunnerFlowTests(unittest.TestCase):
         command = calls[0].args[0]
         self.assertEqual(command[2], "collect")
         self.assertEqual(command[command.index("--operation") + 1], "op-id")
+
+    def test_deferred_collection_waits_for_second_operation_and_keeps_runs_separate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "config.json"
+            config.write_text(json.dumps({"caldera_url": "http://lab:8888", "windows_host": "SCRANTON"}))
+            args = argparse.Namespace(config=config, collect=False, collect_after_all=True,
+                specs=[run_scenario.HERE / "scenarios" / f"apt29-s1-step-{stage}.json"
+                       for stage in (1, 2)])
+            events = []
+
+            def launch(client, spec, group, host, settings):
+                events.append(("launch", spec["scenario"], group))
+                return (f"operation-{len([e for e in events if e[0] == 'launch'])}", "finished", True)
+
+            def child(command, **kwargs):
+                events.append((command[2], command[-1] if command[2] == "collect" else None))
+                return SimpleNamespace(returncode=0)
+
+            with patch.dict(os.environ, {"BAS_CALDERA_KEY": "synthetic-test-key"}), \
+                 patch.object(run_scenario, "Caldera") as caldera, \
+                 patch.object(run_scenario, "check_target"), \
+                 patch.object(run_scenario, "wait_for_target") as next_target, \
+                 patch.object(run_scenario, "run_one", side_effect=launch), \
+                 patch.object(run_scenario.subprocess, "run", side_effect=child):
+                caldera.return_value.health.return_value = True
+                run_scenario.run(args)
+            self.assertEqual(events, [
+                ("launch", "apt29-s1-step-1", "red"),
+                ("launch", "apt29-s1-step-2", "rtlo_group"),
+                ("collect", "operation-1"), ("collect", "operation-2"),
+                ("build-dashboard", None),
+            ])
+            next_target.assert_called_once_with(caldera.return_value, "rtlo_group", "SCRANTON")
+
+    def test_deferred_collection_saves_first_operation_if_second_cannot_start(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "config.json"
+            config.write_text(json.dumps({"caldera_url": "http://lab:8888", "windows_host": "SCRANTON"}))
+            args = argparse.Namespace(config=config, collect=False, collect_after_all=True,
+                specs=[run_scenario.HERE / "scenarios" / f"apt29-s1-step-{stage}.json"
+                       for stage in (1, 2)])
+            with patch.dict(os.environ, {"BAS_CALDERA_KEY": "synthetic-test-key"}), \
+                 patch.object(run_scenario, "Caldera") as caldera, \
+                 patch.object(run_scenario, "check_target"), \
+                 patch.object(run_scenario, "wait_for_target", side_effect=ValueError("Step 2 agent missing")), \
+                 patch.object(run_scenario, "run_one", return_value=("operation-1", "finished", True)), \
+                 patch.object(run_scenario.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as child:
+                caldera.return_value.health.return_value = True
+                with self.assertRaisesRegex(ValueError, "Step 2 agent missing"):
+                    run_scenario.run(args)
+            self.assertEqual([call.args[0][2] for call in child.call_args_list],
+                             ["collect", "build-dashboard"])
+            self.assertEqual(child.call_args_list[0].args[0][-1], "operation-1")
 
     def test_dashboard_rebuild_failure_is_visible(self):
         message, _ = self.run_with(("op-id", "finished", True), 0, 1)
@@ -105,8 +201,55 @@ class RunnerFlowTests(unittest.TestCase):
 
 
 class DashboardLaunchTests(unittest.TestCase):
-    def request(self):
-        body = b'{"scenario":"discovery"}'
+    def test_apt29_preflight_checks_selected_endpoint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scenarios = root / "scenarios"
+            scenarios.mkdir()
+            (scenarios / "apt29-s1-step-3.json").write_text(json.dumps({
+                "scenario": "apt29-s1-step-3", "name": "VM2", "planner": "atomic",
+                "adversary_id": "e550f8d7-a1a2-41f4-8680-47142af1d769",
+                "target_host": "NASHUA", "target_group": "day-1-lateral-movement"}))
+            config = root / "config.json"
+            config.write_text(json.dumps({"caldera_url": "http://lab:8888", "windows_host": "SCRANTON"}))
+            with patch.object(serve_dashboard, "CONFIG", config), \
+                 patch.object(serve_dashboard, "SCENARIOS", scenarios), \
+                 patch.object(serve_dashboard, "Caldera") as caldera, \
+                 patch.object(serve_dashboard, "check_target", return_value={"paw": "vm2", "last_seen": "now"}) as target, \
+                 patch.object(serve_dashboard, "wazuh_agent_status", return_value="active") as wazuh:
+                checks = serve_dashboard.preflight("apt29-s1-step-3")
+            self.assertTrue(all(c["ok"] for c in checks))
+            target.assert_called_once_with(caldera.return_value.agents.return_value,
+                                           "day-1-lateral-movement", "NASHUA")
+            wazuh.assert_called_once_with(json.loads(config.read_text()), "NASHUA")
+
+    def test_wazuh_agent_lookup_uses_selected_hosts_id(self):
+        config = {"windows_host": "SCRANTON", "wazuh_agent_id": "004",
+                  "wazuh_agent_ids": {"SCRANTON": "004", "NASHUA": "005"}}
+        with patch.object(serve_dashboard.collect_operation, "connect") as connect, \
+             patch.object(serve_dashboard.collect_operation, "remote", return_value="Status: Active") as remote:
+            self.assertIn("NASHUA", serve_dashboard.wazuh_agent_status(config, "NASHUA"))
+        self.assertIn("005", remote.call_args.args[1])
+        connect.return_value.close.assert_called_once()
+        with self.assertRaisesRegex(ValueError, "No Wazuh agent ID configured"):
+            serve_dashboard.wazuh_agent_status(config, "UNKNOWN")
+
+    def test_s1_preflight_uses_new_online_agent_after_reinstall(self):
+        config = {"windows_host": "SCRANTON", "s1_url": "https://s1.apt29.test",
+                  "s1_api_token": "synthetic-test-token"}
+        agents = [[{"computerName": "SCRANTON", "isActive": False,
+                   "lastActiveDate": "2026-12-21T15:31:36Z"}],
+                  [{"computerName": "SCRANTON.apt29.test", "isActive": True,
+                    "lastActiveDate": "2026-12-22T00:50:00Z", "agentVersion": "25.2.6.442",
+                    "uuid": "new-agent-uuid"}]]
+        with patch.object(serve_dashboard, "reachable", return_value=True), \
+             patch.object(serve_dashboard.collect_s1, "get_pages", return_value=iter(agents)):
+            status = serve_dashboard.s1_agent_status(config)
+        self.assertIn("online", status)
+        self.assertIn("new-agent-uuid", status)
+
+    def request(self, data=None):
+        body = json.dumps(data or {"scenario": "discovery"}).encode()
         handler = object.__new__(serve_dashboard.Handler)
         handler.path = "/api/launch"
         handler.headers = {"Content-Length": str(len(body))}
@@ -152,6 +295,27 @@ class DashboardLaunchTests(unittest.TestCase):
             self.assertEqual(command[command.index("--config") + 1], str(selected))
             self.assertEqual(serve_dashboard.JOBS["job"]["state"], "done")
 
+    def test_dashboard_chain_launches_two_stages_before_collection(self):
+        scenarios = build_dashboard.load_scenarios(serve_dashboard.SCENARIOS)
+        step_one = next(spec for spec in scenarios if spec["scenario"] == "apt29-s1-step-1")
+        self.assertEqual(step_one["chain_next"], "apt29-s1-step-2")
+        command = serve_dashboard.scenario_command("apt29-s1-step-1", chained=True)
+        self.assertEqual(command[2], "run-scenario")
+        self.assertTrue(command[3].endswith("apt29-s1-step-1.json"))
+        self.assertTrue(command[4].endswith("apt29-s1-step-2.json"))
+        self.assertEqual(command[-1], "--collect-after-all")
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "config.json"
+            config.write_text("{}")
+            with patch.object(serve_dashboard, "CONFIG", config), \
+                 patch.dict(serve_dashboard.JOBS, {}, clear=True), \
+                 patch.object(serve_dashboard.threading, "Thread") as worker:
+                handler, responses = self.request({"scenario": "apt29-s1-step-1", "chained": True})
+                handler.do_POST()
+            self.assertEqual(responses[0][0], 200)
+            self.assertEqual(worker.call_args.kwargs["args"][1:], ("apt29-s1-step-1", True))
+        self.assertIn(b"Run Steps 1 + 2", serve_dashboard.render_page())
+
     def test_launch_creates_trackable_job(self):
         with tempfile.TemporaryDirectory() as directory:
             (Path(directory) / "config.json").write_text("{}", encoding="utf-8")
@@ -195,6 +359,23 @@ class CompareRunsTests(unittest.TestCase):
         for step in r["result"]["results"]:
             step["operation_name"] = "file-delivery-unrelated"
         self.assertIsNone(build_dashboard.comparison_metadata(r, self.specs)["compare_scenario"])
+
+    def test_newest_collection_is_used_once_per_operation_and_host(self):
+        old = self.run_data(1, "opA", complete=False)
+        new = copy.deepcopy(old)
+        new["run_id"] = "20261105T120000Z-opA"
+        new["meta"]["collection_complete"] = True
+        new["result"]["results"][0]["outcome"] = "telemetry_only"
+        other_host = copy.deepcopy(old)
+        other_host["run_id"] = "20261106T120000Z-opA-other"
+        other_host["meta"]["windows_host"] = "OTHER-PC"
+        for row in other_host["result"]["results"]:
+            row["host"] = "OTHER-PC"
+        data = build_dashboard.build_data([old, new, other_host], self.specs)
+        self.assertEqual({r["run_id"] for r in data["runs"]}, {new["run_id"], other_host["run_id"]})
+        self.assertEqual(len(data["rows"]), 4)
+        self.assertEqual(next(r for r in data["rows"] if r["host"] == "TEST-PC")["outcome"],
+                         "telemetry_only")
 
     def test_saved_cleanup_is_not_a_scored_repeat_of_the_same_ability(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -342,17 +523,25 @@ const get = id => window.document.getElementById(id);
 const pick = (id,v) => {const s = get(id); s.value=v; assert.equal(s.value,v); s.onchange();};
 assert.deepEqual(errors, []);
 assert.ok(get("view-compare").classList.contains("on"));
-assert.equal(get("cmpBase").options.length, 2);
+assert.equal(get("cmpScenario").value,"");
+assert.equal(get("cmpBase").options.length,3);
+assert.equal(get("cmpPanel").hidden,false);
+assert.match(get("cmpNotice").textContent,/Scenarios differ/);
 pick("cmpBase","20261105T120000Z-opA");
+assert.equal(get("cmpLater").value,"20261104T120000Z-only");
+assert.equal(get("cmpPanel").hidden,false);
+assert.match(get("cmpNotice").textContent,/Scenarios differ/);
 pick("cmpLater","20261102T120000Z-opB");
 const changes = () => [...get("cmpBody").rows].map(r => r.lastElementChild.textContent);
 assert.deepEqual(changes(), ["Matched alert → Telemetry only","Same evidence category"]);
 pick("cmpLater","20261103T120000Z-opC");
 assert.match(get("cmpNotice").textContent,/Endpoint differs/);
 assert.match(get("cmpNotice").textContent,/collection completeness not confirmed/);
-assert.deepEqual(changes(), ["Comparison limited","Only in baseline","Only in later run"]);
+assert.deepEqual(changes(), ["Comparison limited","Only in earlier run","Only in later run"]);
 pick("cmpScenario","discovery");
+assert.equal(get("cmpLater").options.length,0);
 assert.ok(get("cmpLater").disabled && get("cmpPanel").hidden);
+assert.match(get("cmpNotice").textContent,/run it again/);
 assert.deepEqual(errors, []);
 window.close();
 """

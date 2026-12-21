@@ -1,6 +1,7 @@
 {
   "caldera_url": "http://(Whatever your IP address for the CALDERA server is):8888",
   "caldera_red_api_key": "",
+  "apt29_source_name": "APT29 S1 Lab Facts",
   "s1_url": "https://s1.apt29.test",
   "s1_api_token": "",
   "wazuh_host": "(Whatever your IP address for the Wazuh server is)",

@@ -754,9 +754,21 @@ class ScenarioRunnerTests(unittest.TestCase):
 
     def test_installed_specs_load_and_are_plain_text(self):
         import collection.run_scenario as run_scenario
-        for name in ('discovery','scheduled-task','renamed-utility','file-delivery','thief-lab'):
+        for name in ('discovery','scheduled-task','renamed-utility','file-delivery','thief-lab',
+                     'apt29-s1-step-1','apt29-s1-step-2','apt29-s1-step-3','apt29-s1-step-4'):
             spec=run_scenario.load_spec(run_scenario.HERE/'scenarios'/f'{name}.json')
             self.assertEqual(spec['obfuscator'],'plain-text')
+
+    def test_apt29_specs_match_saved_stage_targets(self):
+        import collection.run_scenario as run_scenario
+        expected = [('SCRANTON', 'red'), ('SCRANTON', 'rtlo_group'),
+                    ('NASHUA', 'day-1-lateral-movement'), ('SCRANTON', 'rtlo_group')]
+        for stage, target in enumerate(expected, 1):
+            spec = run_scenario.load_spec(run_scenario.HERE/'scenarios'/f'apt29-s1-step-{stage}.json')
+            self.assertEqual((spec['target_host'], spec['target_group']), target)
+            self.assertEqual(spec['source_name'], 'APT29 S1 Lab Facts')
+        self.assertGreater(run_scenario.load_spec(run_scenario.HERE/'scenarios'/'apt29-s1-step-2.json')
+                           ['operation_timeout_seconds'], 1800)
 
     def test_check_target_allows_only_configured_host(self):
         import collection.run_scenario as run_scenario
@@ -764,6 +776,7 @@ class ScenarioRunnerTests(unittest.TestCase):
         ok=[{'paw':'tkjszy','group':'red','host':'WIN11-TEST01','trusted':True,'last_seen':'2020-01-02T00:04:30Z'}]
         self.assertEqual(run_scenario.check_target(ok,'red','WIN11-TEST01',now=now)['paw'],'tkjszy')
         for bad in [ok+[{'paw':'x','group':'red','host':'OTHER','trusted':True,'last_seen':'2020-01-02T00:04:30Z'}],
+                    ok+[dict(ok[0],paw='second')],
                     [dict(ok[0],trusted=False)],[dict(ok[0],last_seen='2020-01-02T00:00:00Z')],[]]:
             with self.assertRaises(ValueError): run_scenario.check_target(bad,'red','WIN11-TEST01',now=now)
 
@@ -788,10 +801,16 @@ class ScenarioRunnerTests(unittest.TestCase):
 class ScenarioTacticTests(unittest.TestCase):
     def test_scenario_cards_take_tactics_from_the_caldera_exports(self):
         specs = build_dashboard.load_scenarios(Path(__file__).resolve().parents[1] / 'scenarios')
-        self.assertEqual({s['scenario']: s['tactics'] for s in specs},
-                         {'discovery': ['discovery'], 'file-delivery': ['command-and-control', 'execution'],
-                          'renamed-utility': ['defense-evasion'], 'scheduled-task': ['persistence', 'execution'],
-                          'thief-lab': ['collection', 'exfiltration']})
+        tactics_by_scenario = {s['scenario']: s['tactics'] for s in specs}
+        expected = {'discovery': ['discovery'],
+                    'file-delivery': ['command-and-control', 'execution'],
+                    'renamed-utility': ['defense-evasion'],
+                    'scheduled-task': ['persistence', 'execution'],
+                    'thief-lab': ['collection', 'exfiltration']}
+        for scenario, tactics in expected.items():
+            self.assertEqual(tactics_by_scenario[scenario], tactics)
+        for step in range(1, 5):
+            self.assertTrue(tactics_by_scenario[f'apt29-s1-step-{step}'])
 
     def test_unreadable_export_is_skipped_and_repeats_are_listed_once(self):
         with tempfile.TemporaryDirectory() as folder:

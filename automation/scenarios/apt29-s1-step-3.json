@@ -1,0 +1,17 @@
+{
+  "scenario": "apt29-s1-step-3",
+  "name": "APT29 S1 Step 3 - VM2 Agent",
+  "evaluation_objective": "Run the APT29 abilities on the NASHUA lateral movement agent.",
+  "adversary_id": "e550f8d7-a1a2-41f4-8680-47142af1d769",
+  "planner": "atomic",
+  "source_name": "APT29 S1 Lab Facts",
+  "source_config_key": "apt29_source_name",
+  "required_fact_traits": ["remote.file.share"],
+  "target_host": "NASHUA",
+  "target_group": "day-1-lateral-movement",
+  "operation_timeout_seconds": 1800,
+  "obfuscator": "plain-text",
+  "jitter": "2/8",
+  "expected_techniques": ["T1113", "T1083", "T1059.001", "T1041", "T1070.004"],
+  "launch_note": "Requires the NASHUA agent created in Step 2, its Wazuh agent ID mapping, and the APT29 lab facts."
+}

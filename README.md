@@ -4,7 +4,7 @@ This repository contains [CALDERA lab scenarios](Scenarios/README.md), a [portab
 
 ## Local collection and dashboard
 
-From PowerShell, open `C:\Users\darre\Documents\BASFramework\automation` and run:
+From PowerShell, open the cloned repository's `automation` folder and run:
 
 ```powershell
 python .\bas.py collect --operation <operation-ID>
@@ -18,6 +18,50 @@ Open `automation\dashboard\index.html` to view the generated report. See the [au
 The [APT29 lab setup guide](docs/apt29-isolated-lab-setup.md) lists the network, domain, Wazuh, SentinelOne, snapshot, APT29 file, and collection steps, plus troubleshooting checks. The installation notes below cover a new CALDERA server.
 
 The [APT29 porting guide](Scenarios/README.md#transfer-all-scenarios) installs the four stages with the other lab profiles. On the laptop test server, the definitions installed and the payload check found all eight required files, with five reusable files matching the original server. Full APT29 execution on that server has not been verified.
+
+### SentinelOne certificate on Windows endpoints
+
+The local S1 console is `https://s1.apt29.test` (`10.77.29.12`). After a VM snapshot restore, confirm the name resolves and restore certificate trust **before** installing the S1 agent. On each Windows endpoint, run in **Administrator PowerShell**:
+
+First, on the S1 server, record the certificate file's SHA-256 hash:
+
+```bash
+sha256sum /home/sentinel/certs/certificate.crt
+```
+
+Then, on each Windows endpoint:
+
+```powershell
+Test-NetConnection s1.apt29.test -Port 443
+scp sentinel@10.77.29.12:/home/sentinel/certs/certificate.crt C:\Users\Public\s1-management.crt
+Test-Path C:\Users\Public\s1-management.crt
+Get-FileHash C:\Users\Public\s1-management.crt -Algorithm SHA256
+$cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new('C:\Users\Public\s1-management.crt')
+$cert | Format-List Subject,Issuer,NotAfter,Thumbprint
+```
+
+Compare the Windows file hash with the one recorded on the S1 server. Confirm the certificate is current and valid for `s1.apt29.test`. If the lab certificate is confirmed self-signed (`Subject` and `Issuer` match), import it and test HTTPS:
+
+```powershell
+Import-Certificate -FilePath C:\Users\Public\s1-management.crt -CertStoreLocation Cert:\LocalMachine\Root
+(Invoke-WebRequest 'https://s1.apt29.test' -UseBasicParsing).StatusCode
+```
+
+If it is CA-issued, obtain and import its issuing root CA instead. Repeat the trust setup on the collector PC if it accesses the S1 API. Then install the Windows agent package with the **Site Token from that console**. The S1 API token is for collection, not agent installation. [Microsoft documents the Local Computer certificate import](https://learn.microsoft.com/en-us/powershell/module/pki/import-certificate?view=windowsserver2025-ps).
+
+### SentinelOne checks and troubleshooting
+
+After installation, run `sentinelctl status` on the endpoint and confirm that the console shows the **current agent UUID** online under the intended site and Detect policy. After restoring a snapshot or reinstalling, an older offline entry with the same hostname may remain; identify the current agent by UUID and last active time.
+
+| Symptom | Check |
+| --- | --- |
+| `s1.apt29.test` does not resolve or port 443 fails | Check the lab DNS/hosts entry and that the S1 VM is running; `Test-NetConnection s1.apt29.test -Port 443` must show the intended `10.77.29.12` address and `TcpTestSucceeded: True`. |
+| Browser says **Not secure** or PowerShell reports an SSL/TLS trust error | Compare the certificate hashes, hostname, issuer, and expiry; import the correct current trust certificate on the endpoint and collector PC. A successful port 443 test alone does not prove TLS trust. |
+| Agent installer exits with code `2034` | Reboot once, recheck DNS and TLS trust, then retry with the current site's Site Token. If it still fails, look for an installer log in `C:\Windows\Temp` before changing the S1 server. |
+| Two endpoints have the same name after reinstall | Use the newest online UUID. An old offline or infected console record does not describe the new agent. |
+| Agent is online but no new threat appears immediately | Finish the operation and check the threat's **Identified Time**, endpoint UUID, hash, and Explore process times. A later behavioral alert can show earlier process activity; a process in Explore is visibility, not proof that it triggered the alert. |
+| Collector shows zero S1 threats although one appears later | Compare the threat's Identified Time with `run-metadata.json`'s `window_end`. Recollection cannot put an out-of-window threat into the earlier operation; use the [Steps 1 + 2 chain](automation/scenarios/README.md) to collect Step 1 after Step 2 while keeping their scoring windows separate. |
+| Deep Visibility Hunting says cloud connectivity is unavailable | Threats and their Explore stories can still work in this local lab. The collector cannot obtain complete endpoint telemetry from threat-scoped Explore; record an ability without matching evidence as not assessable, and ask the S1 administrator about cloud URL/token provisioning if full Hunting is required. |
 
 ## CALDERA 5.3.0 lab installation
 

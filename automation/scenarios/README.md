@@ -1,41 +1,32 @@
-# Scenario specs
+# Dashboard scenario specs
 
-Each JSON file wires one lab scenario to the Caldera v2 API. A spec names an adversary that the
-portable bundle has already installed in Caldera (`Scenarios/port.py`), so the
-runner only launches and scores it; it does not define new techniques or payloads.
+Each JSON file connects a CALDERA adversary to **Run a scenario**. Start the live dashboard with `python bas.py serve-dashboard`, then launch one stage at a time. Each launch checks the selected agent, waits for the operation to close, collects Wazuh and S1, and refreshes the dashboard.
 
-Fields:
-- `scenario`  short id, used in run-folder names
-- `name`      human name (matches the Caldera adversary)
-- `adversary_id`  the bundle adversary to run
-- `planner`   resolved by name through `GET /api/v2/planners` (do not hardcode the id)
-- `source`    fact source id, or `null` for the stock `basic` source
-- `obfuscator`  must be `plain-text` (the goal is to measure detection, not evade it)
-- `jitter`, `expected_techniques`
+The five small lab scenarios use `windows_host` and `caldera_group` from `config.json`. The APT29 specs use these targets:
 
-Prerequisites on the Caldera server (once per snapshot): the bundle installed, Caldera running in
-tmux, and the Sandcat agent checked in on `WIN11-TEST01` in group `red`.
+| Stage | Target | Agent group |
+| --- | --- | --- |
+| 1 | SCRANTON | `red` |
+| 2 | SCRANTON | `rtlo_group` |
+| 3 | NASHUA | `day-1-lateral-movement` |
+| 4 | SCRANTON | `rtlo_group` |
 
-Run one scenario end to end (launch, verify cleanup, collect, score, refresh the dashboard):
+Before APT29, [install and verify the portable profiles, payloads, and lab fact source](../../Scenarios/README.md). Add both hosts to `wazuh_agent_ids` in `config.json`. The port creates a fact source named `APT29 S1 Lab Facts`; if your existing source has another name, set `apt29_source_name` in `config.json`. The runner checks each stage's required fact traits before launch and does not print their values.
 
-    python bas.py run-scenario scenarios/discovery.json --collect
+Run the stages in order. Step 1 creates the RTLO agent for Step 2; Step 2 creates the NASHUA agent for Step 3. Step 4 can reboot SCRANTON. The launcher requires exactly one trusted, recent agent in the selected group. If a check or cleanup fails, inspect the job log and restore the relevant VM snapshot before another stage.
 
-The runner waits for CALDERA's report finish timestamp before checking cleanup links or starting
-Wazuh collection. CALDERA may show state `finished` while cleanup is still running.
+CLI example from `automation/`:
 
-Without `--collect` the runner launches and verifies cleanup, then prints the `bas.py collect-wazuh`
-command to run next. The runner refuses to start if any host other than `WIN11-TEST01` is in group
-`red`, if the agent is untrusted or stale, or if a spec asks for anything but the plain-text obfuscator.
+```powershell
+python .\bas.py run-scenario .\scenarios\apt29-s1-step-1.json --collect
+```
 
-| Spec | Adversary | Techniques |
-|---|---|---|
-| discovery.json | Discovery Scenario | T1033, T1087.001, T1057, T1135, T1018, T1518.001, T1069 |
-| scheduled-task.json | Scheduled Task Creation | T1053.005 |
-| renamed-utility.json | Renamed Utility Lab | T1036.003 |
-| file-delivery.json | File Delivery and Execution Lab | T1105, T1059.001 |
-| thief-lab.json | Thief-Lab | T1074.001, T1005, T1560.001, T1041 |
+The runner selects each stage's configured host and group. The four stages are separate CALDERA operations; launching one card does not start the next stage.
 
-`thief-lab.json` resolves the dedicated `Thief-Lab` fact source by its installed ID or name, checks
-that it contains one `file.sensitive.extension` fact, and verifies CALDERA selected that source for
-the operation. The dashboard log prints the selected extension before launch. Revert
-`WIN11-TEST01` to its snapshot if the runner reports a cleanup failure.
+To run Steps 1 and 2 in order and collect both **after Step 2 closes**, use:
+
+```powershell
+python .\bas.py run-scenario .\scenarios\apt29-s1-step-1.json .\scenarios\apt29-s1-step-2.json --collect-after-all
+```
+
+The runner waits for the Step 2 agent to register, stops if a stage or cleanup fails, then collects each completed operation into its own run folder. A threat created during Step 2 may make earlier Step 1 process events visible in S1 Explore. Step 1's scoring still uses its own execution window: a later threat is not automatically counted as a Step 1 detection. In the live dashboard, use **Run Steps 1 + 2** on the Step 1 card for the same chain. The regular **Launch** button still runs only that stage.

@@ -163,6 +163,10 @@ def load_scenarios(scenarios_dir, exports_dir=EXPORTS):
                       "tactics": tactics.get(spec.get("adversary_id"), []),
                       "evaluation_objective": spec.get("evaluation_objective"),
                       "expected_techniques": spec.get("expected_techniques", []),
+                      "target_host": spec.get("target_host"),
+                      "target_group": spec.get("target_group"),
+                      "chain_next": spec.get("chain_next"),
+                      "launch_note": spec.get("launch_note"),
                       "file": f"scenarios/{path.name}"})
     return specs
 
@@ -186,7 +190,36 @@ def comparison_metadata(run, scenarios):
             "partial_archive": bool(meta.get("archive_incomplete_tail_files"))}
 
 
+def latest_runs(runs):
+    """Use the newest collection of each operation and host for dashboard scoring.
+
+    Older folders remain on disk. Runs without a reliable operation/host identity
+    stay separate rather than risking the loss of a distinct execution.
+    """
+    selected = {}
+    for run in runs:
+        meta = run.get("meta") or {}
+        operation = str(meta.get("operation_id") or "").strip()
+        hosts = {str(row.get("host")).strip().casefold()
+                 for row in (run.get("result") or {}).get("results", []) if row.get("host")}
+        host = str(meta.get("windows_host") or "").strip().casefold()
+        if not host and len(hosts) == 1:
+            host = next(iter(hosts))
+        identity = (operation, host) if operation and host else ("run", run["run_id"])
+        previous = selected.get(identity)
+        if previous is None:
+            selected[identity] = run
+            continue
+        def collection_order(item):
+            collected = time_value((item.get("meta") or {}).get("collected_at"))
+            return (collected or datetime.min.replace(tzinfo=timezone.utc), item["run_id"])
+        if collection_order(run) > collection_order(previous):
+            selected[identity] = run
+    return sorted(selected.values(), key=lambda run: run["run_id"])
+
+
 def build_data(runs, scenarios, *, runs_dir=None):
+    runs = latest_runs(runs)
     rows, run_summaries = [], []
     for run in runs:
         result, meta = run["result"], run["meta"]
@@ -340,7 +373,8 @@ def main():
     (args.out / "navigator-wazuh.json").write_text(json.dumps(navigator_layer(data["rows"]), indent=2), encoding="utf-8")
     (args.out / "navigator-s1.json").write_text(json.dumps(s1_navigator_layer(data["rows"]), indent=2), encoding="utf-8")
     print(f"Dashboard: {(args.out / 'index.html').resolve()}")
-    print(f"Runs: {len(runs)}  Scored rows: {len(data['rows'])}  Scenarios: {len(scenarios)}")
+    print(f"Runs: {len(data['runs'])} latest executions from {len(runs)} collections  "
+          f"Scored rows: {len(data['rows'])}  Scenarios: {len(scenarios)}")
 
 
 HTML_TEMPLATE = r"""<!doctype html>
@@ -605,17 +639,17 @@ td.time,td.num{font-variant-numeric:tabular-nums;color:var(--ink2)}
     /*__REPORT_VIEW__*/
     <section class="view" id="view-compare" aria-labelledby="h-compare">
       <div class="phead"><div><h1 id="h-compare">Compare runs</h1>
-        <p class="sub">See what Wazuh recorded for the same steps in two executions of a scenario.</p></div></div>
+        <p class="sub">Compare evidence from two CALDERA executions at different times.</p></div></div>
       <div class="filters compare-filters">
-        <label>Scenario<select id="cmpScenario"></select></label>
-        <label>Baseline run<select id="cmpBase"></select></label>
+        <label>Scenario filter<select id="cmpScenario"></select></label>
+        <label>Earlier run<select id="cmpBase"></select></label>
         <label>Later run<select id="cmpLater"></select></label>
       </div>
       <p id="cmpNotice" role="status"></p>
       <section class="panel flush" id="cmpPanel" hidden>
         <div class="ph"><h2>Step comparison</h2></div>
-        <div class="tablewrap"><table><thead><tr><th scope="col">Scenario step</th><th scope="col">Baseline evidence</th>
-          <th scope="col">Later evidence</th><th scope="col">What changed</th></tr></thead><tbody id="cmpBody"></tbody></table></div>
+        <div class="tablewrap"><table><thead><tr><th scope="col">Scenario step</th><th scope="col">Control</th>
+          <th scope="col">Earlier evidence</th><th scope="col">Later evidence</th><th scope="col">What changed</th></tr></thead><tbody id="cmpBody"></tbody></table></div>
       </section>
     </section>
 
@@ -634,7 +668,7 @@ td.time,td.num{font-variant-numeric:tabular-nums;color:var(--ink2)}
         <pre id="log" hidden></pre>
         <div class="lognote" id="logNote"></div>
       </section>
-      <p class="guard">Guardrails: only group <b>red</b> on <b>WIN11-TEST01</b>, the plain-text obfuscator, and cleanup verified after every run. Revert the VM snapshot if cleanup fails.</p>
+      <p class="guard">Each launch requires one trusted agent in the selected target group, uses the plain-text obfuscator, and checks cleanup after the operation. Revert the VM snapshot if cleanup fails.</p>
     </section>
   </div></main>
 </div>
@@ -1195,11 +1229,13 @@ async function poll(job, live){
   } catch (e) { busy(false); polling = null; setJob("bad", "Lost contact with the console", e.message); }
 }
 function follow(job){ if (polling === job) return; polling = job; poll(job, true); }
-async function preflight(){
+let checkedScenario = "";
+async function preflight(scenario = checkedScenario){
+  checkedScenario = scenario;
   const box = $("pre");
   box.replaceChildren(checkRow("wait", "Checking", "Caldera, the Sandcat agent, the Wazuh agent and SentinelOne"));
   let checks;
-  try { const r = await fetch("api/preflight"), j = await r.json(); if (!r.ok) throw new Error(j.error || "HTTP " + r.status); checks = j.checks; }
+  try { const r = await fetch("api/preflight" + (scenario ? "?scenario=" + encodeURIComponent(scenario) : "")), j = await r.json(); if (!r.ok) throw new Error(j.error || "HTTP " + r.status); checks = j.checks; }
   catch (e) { checks = [{name: "Lab check", ok: false, detail: e.message}]; }
   /* an optional check (SentinelOne) warns but never blocks a launch */
   box.replaceChildren(...checks.map(c => checkRow(c.ok ? "ok" : c.optional ? "warn" : "bad", c.name, c.detail)));
@@ -1207,25 +1243,34 @@ async function preflight(){
   return checks;
 }
 function checkRow(kind, name, detail){ const row = el("div", "crow"); row.append(icon(kind), el("span", "cname", name), el("span", "cdetail", detail)); return row; }
-async function launch(sp){
-  if (!confirm(`Launch ${sp.name || sp.scenario} on WIN11-TEST01? This runs the scenario in the lab.`)) return;
+async function launch(sp, chained = false){
+  const host = sp.target_host || DATA.default_host || "the configured Windows host";
+  const group = sp.target_group || DATA.default_group || "the configured group";
+  const label = chained ? `${sp.name || sp.scenario}, then ${sp.chain_next}` : (sp.name || sp.scenario);
+  if (!confirm(`Launch ${label} on ${host} (group ${group})?\n\n${sp.launch_note || "This runs the scenario in the lab."}`)) return;
   setJob("wait", "Checking the lab before launch", "");
-  const failed = (await preflight()).filter(c => !c.ok && !c.optional);
+  const failed = (await preflight(sp.scenario)).filter(c => !c.ok && !c.optional);
   if (failed.length) { setJob("bad", "Not launched", failed.map(c => `${c.name}: ${c.detail}`).join("\n")); return; }
   try {
-    const r = await fetch("api/launch", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({scenario: sp.scenario})});
+    const r = await fetch("api/launch", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({scenario: sp.scenario, chained})});
     const j = await r.json();
     if (r.status === 409 && j.job) { follow(j.job); return; }
     if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
     follow(j.job);
   } catch (e) { setJob("bad", "Launch failed", e.message); }
 }
-function showCmd(sp){ setJob("wait", "Command for " + (sp.name || sp.scenario), `Run in the collector folder on the lab laptop:\n\n    python bas.py run-scenario ${sp.file} --collect\n\nIt collects Wazuh and SentinelOne for the operation and rebuilds this report.`); }
+function showCmd(sp, chained = false){
+  const next = chained ? ` scenarios/${sp.chain_next}.json` : "";
+  const flag = chained ? "--collect-after-all" : "--collect";
+  setJob("wait", "Command for " + (sp.name || sp.scenario), `Run in the collector folder on the lab laptop:\n\n    python bas.py run-scenario ${sp.file}${next} ${flag}\n\nIt collects Wazuh and SentinelOne for each operation and rebuilds this report.`);
+}
 function lastRun(sp){
-  const mine = DATA.rows.filter(r => String(r.scenario || "").startsWith(sp.scenario + "-"));
-  if (!mine.length) return null;
-  const latest = mine.map(r => r.run_id).sort().pop();
-  return mine.filter(r => r.run_id === latest);
+  const runs = DATA.runs.filter(r => r.profile?.adversary_id === sp.adversary_id ||
+    String(r.scenario || "").startsWith(sp.scenario + "-"));
+  if (!runs.length) return null;
+  const latest = runs.map(r => r.run_id).sort().pop();
+  const rows = DATA.rows.filter(r => r.run_id === latest);
+  return rows.length ? rows : null;
 }
 function renderScenarios(){
   const wrap = $("scn"); wrap.replaceChildren();
@@ -1244,7 +1289,13 @@ function renderScenarios(){
     else last.append(el("div", "small", "Not run yet"));
     const b = el("button", SERVED ? "btn pri launch" : "btn", SERVED ? "Launch" : "Show command");
     b.type = "button"; b.onclick = () => SERVED ? launch(sp) : showCmd(sp); act.append(b);
+    if (sp.chain_next) {
+      const chain = el("button", SERVED ? "btn launch" : "btn", SERVED ? "Run Steps 1 + 2" : "Show Steps 1 + 2 command");
+      chain.type = "button"; chain.onclick = () => SERVED ? launch(sp, true) : showCmd(sp, true); act.append(chain);
+    }
     card.append(el("h3", null, sp.name || sp.scenario), el("div", "sid", sp.file || sp.scenario));
+    if (sp.target_host) card.append(el("div", "small", `Target: ${sp.target_host} · group ${sp.target_group}`));
+    if (sp.launch_note) card.append(el("p", "small", sp.launch_note));
     if (tags.childElementCount) card.append(tags);
     card.append(pills, last, act);
     wrap.append(card);
@@ -1257,7 +1308,7 @@ function renderRun(){
     return;
   }
   $("runMode").textContent = SERVED
-    ? "Connected to the local control console. Each launch runs on WIN11-TEST01 after a lab check and your confirmation, then collects Wazuh and SentinelOne for the same operation."
+    ? "Connected to the local control console. Each launch checks its target, then collects Wazuh and SentinelOne for that operation. Run the four APT29 stages in order."
     : "Static report opened as a file. Start python bas.py serve-dashboard to check the lab and launch from this page.";
   renderScenarios();
   if (!SERVED) {
@@ -1266,7 +1317,7 @@ function renderRun(){
     setJob("wait", "Idle", "");
     return;
   }
-  $("recheck").onclick = preflight;
+  $("recheck").onclick = () => preflight();
   preflight();
   if (DATA.active_job) follow(DATA.active_job);
   else if (DATA.last_job) poll(DATA.last_job, false);
@@ -1296,10 +1347,10 @@ function evidenceKind(row){
   if (!row.outcome || row.outcome === "not_assessable") return "Not assessable";
   return "No matching evidence";
 }
-function compareSteps(rows){
+function compareSteps(rows, scope){
   const groups = new Map();
   for (const row of rows){
-    const key = JSON.stringify([row.ability_id || row.ability_name || null, row.technique_id || null]);
+    const key = JSON.stringify([scope, row.ability_id || row.ability_name || null, row.technique_id || null]);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(row);
   }
@@ -1317,58 +1368,89 @@ function compareCell(group){
   }
   return cell;
 }
+function s1EvidenceKind(row){
+  return !s1Collected(row) ? "Not collected" : COMMON_LABELS[row.s1_outcome] || "Not assessable";
+}
+function compareS1Cell(group){
+  const cell = el("td");
+  if (!group.length) cell.textContent = "Step not present";
+  for (const row of group){
+    cell.append(el("strong", null, s1EvidenceKind(row)));
+    if (!s1Collected(row)) continue;
+    const indicators = [...(row.s1_specific_indicators || []), ...(row.s1_generic_indicators || [])];
+    if (indicators.length) cell.append(el("span", "small", "Indicators: " + indicators.join(", ")));
+    if (row.s1_command_evidence === "matched") cell.append(el("span", "small", "Process command matched"));
+    cell.append(el("span", "small", S1_TEXT[row.s1_assessment] || "Review the saved S1 evidence."));
+  }
+  return cell;
+}
+function comparisonChange(a, b, control, issues){
+  if (!a.length || !b.length) return a.length ? "Only in earlier run" : "Only in later run";
+  if (a.length !== 1 || b.length !== 1) return "Repeated step; review individually";
+  if (issues.length || !a[0].ability_id || !b[0].ability_id ||
+      [a[0], b[0]].some(r => r.execution !== "reported_success")) return "Comparison limited";
+  if (control === "S1"){
+    if ([a[0], b[0]].some(r => !s1Collected(r) || r.s1_outcome === "not_assessable"))
+      return "Comparison limited";
+    if (s1EvidenceKind(a[0]) !== s1EvidenceKind(b[0]))
+      return s1EvidenceKind(a[0]) + " → " + s1EvidenceKind(b[0]);
+    return "Same evidence category";
+  }
+  if ([a[0], b[0]].some(r => r.outcome === "not_assessable" || !r.outcome)) return "Comparison limited";
+  if (evidenceKind(a[0]) !== evidenceKind(b[0])) return evidenceKind(a[0]) + " → " + evidenceKind(b[0]);
+  if (a[0].rule_ids !== b[0].rule_ids) return "Matched rules changed";
+  return "Same evidence category";
+}
 function renderComparison(base, later){
   const body = $("cmpBody"), note = $("cmpNotice");
   body.replaceChildren(); $("cmpPanel").hidden = !(base && later);
   if (!base || !later){
-    note.textContent = "Select a scenario with two distinct, dated executions. Collecting the same operation again does not count as another test.";
+    note.textContent = "Choose two different CALDERA executions. If this scenario has only one execution, run it again to compare it over time.";
     return;
   }
   const issues = [];
-  for (const [label, run] of [["Baseline",base],["Later",later]]){
+  for (const [label, run] of [["Earlier",base],["Later",later]]){
     const health = compareIssues(run);
     if (health.length) issues.push(label + ": " + health.join(", ") + ".");
   }
+  const sameScenario = runGroups.get(base.run_id) === runGroups.get(later.run_id);
+  if (!sameScenario) issues.push("Scenarios differ; step outcomes are listed, not compared as equivalent tests.");
   if (base.hosts.length !== 1 || later.hosts.length !== 1 || base.hosts[0] !== later.hosts[0])
     issues.push("Endpoint differs or is unknown (" + (base.hosts.join(", ") || "unknown") + " / " + (later.hosts.join(", ") || "unknown") + ").");
   note.textContent = issues.length ? issues.join(" ") + " Differences are observations only." :
-    "Comparing saved evidence on " + base.hosts[0] + ". A matched alert alone does not confirm the tested behaviour.";
-  const [left, right] = [base,later].map(run => compareSteps(DATA.rows.filter(r => r.run_id === run.run_id)));
+    "Comparing two executions on " + base.hosts[0] + ". A matched alert or indicator alone does not confirm the tested behaviour.";
+  const left = compareSteps(DATA.rows.filter(r => r.run_id === base.run_id), sameScenario ? "" : base.run_id);
+  const right = compareSteps(DATA.rows.filter(r => r.run_id === later.run_id), sameScenario ? "" : later.run_id);
   for (const key of new Set([...left.keys(), ...right.keys()])){
     const a = left.get(key) || [], b = right.get(key) || [], sample = a[0] || b[0];
     const step = el("th", null, sample.ability_name || "Unnamed step"); step.scope = "row";
     step.append(el("span","small",sample.technique_id));
-    let change;
-    if (!a.length || !b.length) change = a.length ? "Only in baseline" : "Only in later run";
-    else if (a.length !== 1 || b.length !== 1) change = "Repeated step; review individually";
-    else if (issues.length || !a[0].ability_id || !b[0].ability_id ||
-      [a[0],b[0]].some(r => r.execution !== "reported_success" || r.outcome === "not_assessable" || !r.outcome))
-      change = "Comparison limited";
-    else if (evidenceKind(a[0]) !== evidenceKind(b[0])) change = evidenceKind(a[0]) + " → " + evidenceKind(b[0]);
-    else if (a[0].rule_ids !== b[0].rule_ids) change = "Matched rules changed";
-    else change = "Same evidence category";
-    const tr = el("tr"); tr.append(step, compareCell(a), compareCell(b), el("td",null,change)); body.append(tr);
+    const wazuh = el("tr");
+    wazuh.append(step, el("td", null, "Wazuh"), compareCell(a), compareCell(b),
+      el("td", null, comparisonChange(a, b, "Wazuh", issues)));
+    body.append(wazuh);
+    if ([...a, ...b].some(s1Collected)){
+      const s1 = el("tr");
+      s1.append(el("th", null, sample.ability_name || "Unnamed step"), el("td", null, "SentinelOne"),
+        compareS1Cell(a), compareS1Cell(b), el("td", null, comparisonChange(a, b, "S1", issues)));
+      body.append(s1);
+    }
   }
   if (!body.children.length) note.textContent += " Neither run contains scored steps.";
 }
 function initCompare(){
   const scenario = $("cmpScenario"), baseline = $("cmpBase"), later = $("cmpLater");
-  const eligible = DATA.runs.filter(r => r.compare_scenario && r.execution_time && r.operation_id)
+  const eligible = DATA.runs.filter(r => r.execution_time && r.operation_id)
     .sort((a,b) => Date.parse(a.execution_time) - Date.parse(b.execution_time) || a.run_id.localeCompare(b.run_id));
-  const groups = new Map();
-  for (const run of eligible){
-    if (!groups.has(run.compare_scenario)) groups.set(run.compare_scenario, new Map());
-    // The standard directory name starts with the UTC collection timestamp.
-    const bucket = groups.get(run.compare_scenario), prev = bucket.get(run.operation_id);
-    if (!prev || run.run_id.localeCompare(prev.run_id) > 0) bucket.set(run.operation_id, run);
-  }
-  const runsFor = key => [...(groups.get(key)?.values() || [])].sort((a,b) => Date.parse(a.execution_time) - Date.parse(b.execution_time));
-  const options = runs => runs.map(r => [r.run_id, fmtTime(r.execution_time) + " · " + r.run_id]);
-  const laterThan = (a,b) => Date.parse(a.execution_time) > Date.parse(b.execution_time);
-  const baselines = runs => runs.filter(b => runs.some(r => laterThan(r,b)));
-  const names = [...groups.keys()].sort();
-  compareOptions(scenario, names.map(k => [k, DATA.scenarios.find(s => s.scenario === k)?.name || k]),
-    names.find(k => baselines(runsFor(k)).length));
+  const groupKey = run => runGroups.get(run.run_id) || "run:" + run.run_id;
+  const runsFor = key => eligible.filter(r => !key || groupKey(r) === key);
+  const options = runs => runs.map(r => [r.run_id, fmtTime(r.execution_time) + " · " +
+    (groupLabels.get(groupKey(r)) || r.scenario) + " · " + r.run_id]);
+  const laterThan = (a,b) => a.operation_id !== b.operation_id &&
+    Date.parse(a.execution_time) > Date.parse(b.execution_time);
+  const names = [...new Set(eligible.map(groupKey))].sort();
+  compareOptions(scenario, [["", "All scenarios"],
+    ...names.map(k => [k, groupLabels.get(k) || k])], "");
   function chooseLater(){
     const runs = runsFor(scenario.value), base = runs.find(r => r.run_id === baseline.value);
     const choices = base ? runs.filter(r => laterThan(r,base)) : [];
@@ -1377,7 +1459,9 @@ function initCompare(){
     later.onchange();
   }
   function chooseBase(){
-    const choices = baselines(runsFor(scenario.value));
+    const runs = runsFor(scenario.value);
+    const comparable = runs.filter(base => runs.some(later => laterThan(later, base)));
+    const choices = comparable.length ? comparable : runs;
     compareOptions(baseline, options(choices), choices.at(-1)?.run_id);
     chooseLater();
   }

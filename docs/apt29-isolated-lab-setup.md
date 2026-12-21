@@ -12,7 +12,7 @@
 1. Put the VMs on the isolated lab network. For two hosts, bridge each `VMnet2` to the dedicated Ethernet adapter. Use static `/24` IPs without NAT or a gateway; set client DNS to NEWYORK and resolve `s1.apt29.test`.
 2. Create `apt29.test` on NEWYORK; join SCRANTON and NASHUA. On both clients, check `whoami`, `nltest /dsgetdc:apt29.test /force`, and CALDERA port `8888`.
 3. Start an initial CALDERA agent on SCRANTON. Step 1 adds a SCRANTON agent; Step 2 adds a NASHUA agent. Check each appears online.
-4. For detection comparison, install Sysmon, Wazuh, and S1 on both clients. Follow [Wazuh event setup](../README.md#windows-sysmon-and-wazuh-event-collection); verify Event ID 1 at the manager. Trust the S1 certificate on clients and collector; confirm online agents, **Detect** policy, and a site-scoped collection API token.
+4. For detection comparison, install Sysmon, Wazuh, and S1 on both clients. Follow [Wazuh event setup](../README.md#windows-sysmon-and-wazuh-event-collection); verify Event ID 1 at the manager. Follow the [S1 certificate steps](../README.md#sentinelone-certificate-on-windows-endpoints) before agent installation; trust the certificate on the collector too. Confirm online agents, **Detect** policy, and a site-scoped collection API token.
 
 ## 2. Set the seven CALDERA facts
 
@@ -60,7 +60,7 @@ On **CALDERA**, run `port.py payloads --caldera-root ~/caldera` from the [portin
 
 1. Snapshot SCRANTON, NASHUA, and NEWYORK. After restore, start NEWYORK first; recheck facts and agents.
 2. Run Steps 1–4 on SCRANTON, SCRANTON, NASHUA, SCRANTON. Check the agent before each step; Step 4 reboots.
-3. Fill in [collection config](../automation/config.example.json), including current Wazuh IDs. From `automation`, run `python .\bas.py collect --operation <operation-ID>` after each operation. Check the resulting host, time window, and Wazuh/S1 status.
+3. Fill in [collection config](../automation/config.example.json), including current Wazuh IDs. From `automation`, run `python .\bas.py collect --operation <operation-ID>` after each operation, or use **Run Steps 1 + 2** in the live dashboard to collect those stages after Step 2 finishes. Check each resulting host, time window, and Wazuh/S1 status.
 
 ## Troubleshooting
 
@@ -69,5 +69,6 @@ On **CALDERA**, run `port.py payloads --caldera-root ~/caldera` from the [portin
 | Fact or domain failure | Selected fact source, `whoami`, `nltest`, and current NASHUA session ID. |
 | Step 2 fails | SCRANTON Downloads ZIP, elevated rights, staged `PsExec64.exe`, SMB `445`, pivot rights, and NASHUA callback. |
 | Step 3 fails | Test the SCRANTON share **from NASHUA** as the agent account; check its test file and staged `sdelete64.exe`. |
-| Wazuh/S1 data missing | Check agent status, Wazuh Event ID 1 and current ID, S1 DNS/certificate/API token, and connectivity. |
+| Wazuh data missing | Check agent status, Event ID 1, and the current Wazuh ID. |
+| S1 data missing or delayed | Check the current agent UUID, DNS and certificate trust, threat Identified Time, and collection window. Use the [S1 troubleshooting steps](../README.md#sentinelone-checks-and-troubleshooting). |
 | Old S1 threat persists after restore | Server history remains; assess the new operation's time window. |

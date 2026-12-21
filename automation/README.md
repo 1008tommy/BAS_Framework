@@ -3,16 +3,16 @@
 Runs ATT&CK-mapped lab scenarios through the CALDERA API, collects matching Wazuh and SentinelOne
 evidence, scores each technique, and shows the result as a dashboard. It is read-only toward Wazuh
 (a bundled collector over SSH, nothing installed on the server) and launches only the lab scenarios in
-`scenarios/` against group `red` on `WIN11-TEST01`.
+`scenarios/` against each scenario's configured host and agent group.
 
 ## Project layout
 
 - `bas.py` is the single command entry point. For example, run
   `python .\bas.py collect --operation <id>` or `python .\bas.py build-dashboard`.
 - `collection/` contains CALDERA, Wazuh, and S1 collection, correlation, and scoring code.
-  `scenarios/` contains the smaller launchable scenario definitions.
+  `scenarios/` contains the five small lab scenarios and four APT29 stage definitions.
 - `reporting/` contains dashboard and report code. `dashboard/` holds generated output.
-- `tests/` contains four offline regression test modules. Run them with `python -m unittest`.
+- `tests/` contains offline regression tests. Run them with `python -m unittest discover -s tests`.
 - `runs/` holds raw evidence and scored results needed for the final report.
   `config.json` holds local credentials and is ignored by Git.
 
@@ -27,6 +27,8 @@ evidence, scores each technique, and shows the result as a dashboard. It is read
    gitignored and contains plaintext credentials when these fields are filled; keep it private.
 4. Trust the Wazuh SSH host key once: `ssh <wazuh_user>@<Wazuh server IP>`, verifying the fingerprint on the
    VM with `sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`, then exit.
+
+For the local S1 console, follow the [certificate, agent, and troubleshooting steps](../README.md#sentinelone-certificate-on-windows-endpoints) on each endpoint and the collector PC.
 
 If the API key fields are blank, their values are entered at hidden prompts. Environment variables
 `BAS_CALDERA_KEY` and `BAS_S1_API_TOKEN` take precedence over `config.json`. Wazuh passwords
@@ -59,13 +61,14 @@ modify CALDERA's stored output.
 
 ## Use
 
-Prerequisites in the lab: Caldera running in tmux, the scenario bundle installed
-(`Scenarios/port.py`), and the Sandcat agent checked in on `WIN11-TEST01`.
+Prerequisites in the lab: CALDERA running, the scenario bundle installed
+(`Scenarios/port.py`), and the Sandcat agent checked in on the selected scenario's host.
 
 - **Control console (launch from the browser):** `python bas.py serve-dashboard`, then open
   `http://127.0.0.1:8787`. The *Run a scenario* tab launches a scenario on the endpoint, verifies
   cleanup, collects, scores and refreshes the results. Localhost only.
 - **One scenario from the CLI:** `python bas.py run-scenario scenarios/discovery.json --collect`
+- **APT29 Steps 1 and 2 together:** choose **Run Steps 1 + 2** on the Step 1 card in the live dashboard, or use the [CLI chain](scenarios/README.md). When both stages finish, the collector runs for each; if Step 2 cannot start, it still saves Step 1 evidence.
 - **List existing CALDERA operations:** `python .\bas.py collect --list`. This only
   queries CALDERA; Wazuh and SentinelOne do not need to be online.
 - **Collect Wazuh and SentinelOne together for a finished operation:**
@@ -315,8 +318,10 @@ For example, if your `config.json` lives in another checkout of this repo:
 python bas.py serve-dashboard --config "<that checkout>\automation\config.json"
 ```
 
-Enter the CALDERA red API key and Wazuh SSH/sudo passwords at the hidden terminal prompts, keep
-that terminal open, then visit `http://127.0.0.1:8787` in the same PC's browser. Choose **Run a
+The dashboard reads the CALDERA key and Wazuh SSH password from `config.json` and prompts only when
+either is missing. It uses the SSH password for sudo unless `wazuh_sudo_password` is set separately.
+Environment variables take precedence. Keep the terminal open, then visit `http://127.0.0.1:8787`
+in the same PC's browser. Choose **Run a
 scenario** and start with **Discovery Scenario**. The server allows one scenario at a time and shows
 progress in **Activity**. Before each launch the page runs read-only lab checks (Caldera API, the Sandcat
 agent, and the Wazuh agent's status on the manager) and does not launch while one fails. The last

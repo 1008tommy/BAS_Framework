@@ -1,10 +1,10 @@
 """Local control console for the Wazuh BAS pipeline (localhost only). Python 3.11+.
 
-Serves the dashboard and launches scenarios on WIN11-TEST01 through bas.py; each launch then collects
+Serves the dashboard and launches scenarios through bas.py; each launch then collects
 Wazuh and SentinelOne for the same operation. It binds to 127.0.0.1 only and reuses run_scenario's
-guardrails (group and host allowlist, plain-text obfuscator, cleanup verification). Credentials are
-entered once at startup and passed to the child processes via the environment; they are never written
-to disk. Each job's activity log is kept in console-logs/
+target agent, plain-text obfuscator, and cleanup checks. Credentials
+come from the environment or config, or are entered once at startup, then passed to child
+processes via the environment. Each job's activity log is kept in console-logs/
 (gitignored). Start it from the collector folder:
 
     python bas.py serve-dashboard      then open http://127.0.0.1:8787
@@ -30,7 +30,7 @@ import collection.collect_operation as collect_operation
 import collection.collect_s1 as collect_s1
 from collection.caldera_api import Caldera
 from collection.collect_controls import reachable
-from collection.run_scenario import check_target
+from collection.run_scenario import check_target, load_spec
 
 HERE = Path(__file__).resolve().parents[1]
 RUNS = HERE / "runs"
@@ -52,6 +52,9 @@ def latest_job(running_only=False):
 def render_page():
     runs = bd.load_runs(RUNS) if RUNS.exists() else []
     data = bd.build_data(runs, bd.load_scenarios(SCENARIOS), runs_dir=RUNS)
+    config = json.loads(CONFIG.read_text(encoding="utf-8-sig")) if CONFIG.is_file() else {}
+    data["default_host"] = config.get("windows_host")
+    data["default_group"] = config.get("caldera_group", "red")
     data["active_job"] = latest_job(running_only=True)
     data["last_job"] = latest_job()  # the page shows this job's log again after any reload
     return bd.render_html(data, served=True).encode("utf-8")
@@ -78,9 +81,16 @@ def check(name, probe):
         return {"name": name, "ok": False, "detail": str(error) or type(error).__name__}
 
 
-def wazuh_agent_status(config):
+def wazuh_agent_status(config, host=None):
     """Read-only: the manager's view of the endpoint's agent, which must be Active before a run."""
-    agent_id = str(config["wazuh_agent_id"])
+    host = host or config["windows_host"]
+    mappings = {str(name).casefold(): value for name, value in (config.get("wazuh_agent_ids") or {}).items()}
+    agent_id = mappings.get(host.casefold())
+    if not agent_id and host.casefold() == str(config["windows_host"]).casefold():
+        agent_id = config.get("wazuh_agent_id")
+    if not agent_id:
+        raise ValueError(f"No Wazuh agent ID configured for {host}; add it to wazuh_agent_ids")
+    agent_id = str(agent_id)
     ssh = collect_operation.connect(config)
     try:
         out = collect_operation.remote(ssh, shlex.join(["sudo", "-k", "-S", "-p", "", "--",
@@ -91,11 +101,11 @@ def wazuh_agent_status(config):
     status = re.search(r"Status:\s*(\w+)", out)
     state = status.group(1) if status else "unknown"
     if state != "Active":
-        raise ValueError(f"agent {agent_id} is {state}; start WAZUH-MGR first and wait for the agent")
-    return f"agent {agent_id} is Active"
+        raise ValueError(f"agent {agent_id} on {host} is {state}; start WAZUH-MGR first and wait for the agent")
+    return f"agent {agent_id} on {host} is Active"
 
 
-def s1_agent_status(config):
+def s1_agent_status(config, host=None):
     """Read-only GET: the S1 console answers over verified HTTPS and lists the endpoint's agent as online."""
     url = config.get("s1_url", "")
     parts = urlsplit(url)
@@ -106,26 +116,33 @@ def s1_agent_status(config):
         raise ValueError("no S1 API token was entered")
     if not reachable(parts.hostname, parts.port or 443):   # fail in 3 s, not after a 30 s API timeout
         raise ValueError(f"S1 console {parts.hostname} is not reachable")
-    host = config["windows_host"]
+    host = host or config["windows_host"]
     short = host.split(".", 1)[0].casefold()
-    reply = collect_s1.get_json(url, token, {"computerName__contains": short, "limit": 10},
-                                "/web/api/v2.1/agents")
-    agents = [a for a in reply.get("data") or [] if isinstance(a, dict)
+    pages = collect_s1.get_pages(url, token, {"computerName__contains": short, "limit": 100},
+                                 "/web/api/v2.1/agents")
+    agents = [a for page in pages for a in page if isinstance(a, dict)
               and str(a.get("computerName", "")).split(".", 1)[0].casefold() == short]
     if not agents:
         raise ValueError(f"no S1 agent named {host} in this console")
-    if not agents[0].get("isActive"):
-        raise ValueError(f"S1 agent on {host} is offline, last active {agents[0].get('lastActiveDate')}")
-    return f"agent {agents[0].get('agentVersion') or ''} on {host} is online".replace("  ", " ")
+    online = [a for a in agents if a.get("isActive") and not a.get("isDecommissioned")
+              and not a.get("isUninstalled")]
+    if not online:
+        latest = max(agents, key=lambda a: str(a.get("lastActiveDate") or ""))
+        raise ValueError(f"S1 agent on {host} is offline, last active {latest.get('lastActiveDate')}")
+    current = max(online, key=lambda a: str(a.get("lastActiveDate") or ""))
+    identity = f", UUID {current['uuid']}" if current.get("uuid") else ""
+    return f"agent {current.get('agentVersion') or ''} on {host} is online{identity}".replace("  ", " ")
 
 
-def preflight():
+def preflight(scenario=None):
     """Lab checks shown before Launch: Caldera, the Sandcat agent, the Wazuh agent and, if configured, S1.
 
     The S1 check is optional: when it fails the page warns, and a launch still collects Wazuh.
     """
     config = json.loads(CONFIG.read_text(encoding="utf-8-sig"))
-    host, group = config["windows_host"], config.get("caldera_group", "red")
+    spec = load_spec(SCENARIOS / f"{scenario}.json") if scenario else {}
+    host = spec.get("target_host") or config["windows_host"]
+    group = spec.get("target_group") or config.get("caldera_group", "red")
     client = Caldera(config["caldera_url"], os.environ.get("BAS_CALDERA_KEY", ""))
 
     def caldera():
@@ -136,9 +153,9 @@ def preflight():
         agent = check_target(client.agents(), group, host)
         return f"{agent.get('paw')} on {host}, last seen {agent.get('last_seen')}"
     checks = [check("Caldera", caldera), check("Sandcat agent", sandcat),
-              check("Wazuh agent", lambda: wazuh_agent_status(config))]
+              check("Wazuh agent", lambda: wazuh_agent_status(config, host))]
     if config.get("s1_url"):
-        s1 = check("SentinelOne agent", lambda: s1_agent_status(config))
+        s1 = check("SentinelOne agent", lambda: s1_agent_status(config, host))
         s1["optional"] = True
         if not s1["ok"]:
             s1["detail"] += "; a launch still runs and collects Wazuh only"
@@ -150,14 +167,26 @@ def valid_scenarios():
     return {s["scenario"] for s in bd.load_scenarios(SCENARIOS) if s.get("scenario")}
 
 
-def run_job(job, scenario):
-    spec = SCENARIOS / f"{scenario}.json"
+def scenario_command(scenario, chained=False):
+    """Build a launch command from validated local scenario specs."""
+    spec = load_spec(SCENARIOS / f"{scenario}.json")
+    command = [sys.executable, str(HERE / "bas.py"), "run-scenario",
+               str(SCENARIOS / f"{scenario}.json")]
+    if chained:
+        next_scenario = spec.get("chain_next")
+        if not next_scenario or next_scenario not in valid_scenarios():
+            raise ValueError(f"No valid follow-up scenario configured for {scenario}")
+        command.append(str(SCENARIOS / f"{next_scenario}.json"))
+    command.extend(("--config", str(CONFIG), "--collect-after-all" if chained else "--collect"))
+    return command
+
+
+def run_job(job, scenario, chained=False):
     try:
         # No keyboard input: a child that would prompt fails or skips instead of stalling the job.
         # Unbuffered output lets the page show each collector's progress as it happens.
         process = subprocess.Popen(
-            [sys.executable, str(HERE / "bas.py"), "run-scenario", str(spec),
-             "--config", str(CONFIG), "--collect"],
+            scenario_command(scenario, chained),
             cwd=str(HERE), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, env=dict(os.environ, PYTHONUNBUFFERED="1"))
         for line in process.stdout:
@@ -196,7 +225,10 @@ class Handler(BaseHTTPRequestHandler):
         elif route.path == "/api/preflight":
             if not CONFIG.is_file():
                 return self._send(503, b'{"error":"config.json is missing"}')
-            self._send(200, json.dumps({"checks": preflight()}).encode())
+            scenario = parse_qs(route.query).get("scenario", [""])[0]
+            if scenario and scenario not in valid_scenarios():
+                return self._send(400, b'{"error":"unknown scenario"}')
+            self._send(200, json.dumps({"checks": preflight(scenario or None)}).encode())
         else:
             self._send(404, b'{"error":"not found"}')
 
@@ -205,11 +237,20 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, b'{"error":"not found"}')
         length = int(self.headers.get("Content-Length", 0))
         try:
-            scenario = json.loads(self.rfile.read(length) or b"{}").get("scenario")
+            request = json.loads(self.rfile.read(length) or b"{}")
+            scenario = request.get("scenario")
+            chained = request.get("chained", False)
         except ValueError:
             return self._send(400, b'{"error":"bad json"}')
         if scenario not in valid_scenarios():
             return self._send(400, json.dumps({"error": f"unknown scenario {scenario!r}"}).encode())
+        if not isinstance(chained, bool):
+            return self._send(400, b'{"error":"chained must be a boolean"}')
+        if chained:
+            try:
+                scenario_command(scenario, True)
+            except (OSError, ValueError) as error:
+                return self._send(400, json.dumps({"error": str(error)}).encode())
         if not CONFIG.is_file():
             return self._send(503, b'{"error":"config.json is missing; copy and edit config.example.json first"}')
         with JOB_LOCK:
@@ -221,9 +262,10 @@ class Handler(BaseHTTPRequestHandler):
                     "job": active_job,
                 }).encode())
             job = uuid.uuid4().hex[:8]
-            JOBS[job] = {"state": "running", "log": [f"Launching {scenario} ..."], "scenario": scenario,
+            label = f"{scenario} + follow-up" if chained else scenario
+            JOBS[job] = {"state": "running", "log": [f"Launching {label} ..."], "scenario": label,
                          "started": datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")}
-        threading.Thread(target=run_job, args=(job, scenario), daemon=True).start()
+        threading.Thread(target=run_job, args=(job, scenario, chained), daemon=True).start()
         self._send(200, json.dumps({"job": job}).encode())
 
     def log_message(self, *args):
@@ -246,19 +288,25 @@ def main():
     for field in ("caldera_url", "wazuh_host", "wazuh_user", "windows_host", "wazuh_agent_id"):
         if not config.get(field):
             raise SystemExit(f"Missing {field} in {CONFIG}")
-    if not os.environ.get("BAS_CALDERA_KEY"):
-        os.environ["BAS_CALDERA_KEY"] = getpass.getpass("CALDERA red API key: ").strip()
-    if not os.environ.get("BAS_CALDERA_KEY"):
+    caldera_key = (os.environ.get("BAS_CALDERA_KEY") or
+                   config.get("caldera_red_api_key") or "").strip()
+    if not caldera_key:
+        caldera_key = getpass.getpass("CALDERA red API key: ").strip()
+    if not caldera_key:
         raise SystemExit("A CALDERA API key is required")
-    if not os.environ.get("BAS_SSH_PASSWORD"):
-        os.environ["BAS_SSH_PASSWORD"] = getpass.getpass(
+    os.environ["BAS_CALDERA_KEY"] = caldera_key
+    ssh_password = os.environ.get("BAS_SSH_PASSWORD") or config.get("wazuh_password")
+    if not ssh_password:
+        ssh_password = getpass.getpass(
             f"Wazuh SSH password for {config['wazuh_user']}@{config['wazuh_host']}: ")
-    if not os.environ.get("BAS_SSH_PASSWORD"):
+    if not ssh_password:
         raise SystemExit("A Wazuh SSH password is required")
-    if not os.environ.get("BAS_SUDO_PASSWORD"):
-        os.environ["BAS_SUDO_PASSWORD"] = getpass.getpass("Ubuntu sudo password: ")
-    if not os.environ.get("BAS_SUDO_PASSWORD"):
+    os.environ["BAS_SSH_PASSWORD"] = ssh_password
+    sudo_password = (os.environ.get("BAS_SUDO_PASSWORD") or
+                     config.get("wazuh_sudo_password") or ssh_password)
+    if not sudo_password:
         raise SystemExit("A Wazuh sudo password is required")
+    os.environ["BAS_SUDO_PASSWORD"] = sudo_password
     if config.get("s1_url") and not (os.environ.get("BAS_S1_API_TOKEN") or config.get("s1_api_token")):
         # Optional: an empty answer keeps launches working, with S1 recorded as not collected.
         os.environ["BAS_S1_API_TOKEN"] = getpass.getpass(
