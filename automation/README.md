@@ -39,36 +39,24 @@ Trust the Wazuh SSH host key once before collection: run `ssh <wazuh_user>@<wazu
 
 For a same-run Wazuh/S1 comparison, start all three servers and confirm the intended Sandcat and control agents are online. The collector can skip an unreachable control, but that run cannot compare both. Install the [portable scenarios](../Scenarios/README.md#transfer-all-scenarios) on CALDERA before launching. For APT29, check its payloads and fact source in the [lab guide](../docs/apt29-isolated-lab-setup.md).
 
-## Run and collect
+## Start and use the dashboard
 
-All commands below run from `automation/`.
-
-| Goal | Command |
-| --- | --- |
-| List finished CALDERA operations | `python .\bas.py collect --list` |
-| Collect one finished operation | `python .\bas.py collect --operation <operation-UUID>` |
-| Limit a multi-host operation to one endpoint | Add `--host SCRANTON` to the collection command. |
-| Launch and collect a small lab scenario | `python .\bas.py run-scenario .\scenarios\discovery.json --collect` |
-| Start the live dashboard and scenario launcher | `python .\bas.py serve-dashboard`, then open `http://127.0.0.1:8787` on the same PC. Use `--config <path>` for another config file. |
-| Build the offline dashboard from saved runs | `python .\bas.py build-dashboard`, then open `dashboard/index.html`. |
-
-To run APT29 Steps 1 and 2 in order and collect both **after Step 2 finishes**, choose **Run Steps 1 + 2** on the Step 1 card in the live dashboard, or run:
+From `automation/`, start the **live** dashboard and leave the PowerShell window open:
 
 ```powershell
-python .\bas.py run-scenario .\scenarios\apt29-s1-step-1.json .\scenarios\apt29-s1-step-2.json --collect-after-all
+python .\bas.py serve-dashboard
 ```
 
-The four APT29 stages are separate operations. Follow the [stage targets and order](scenarios/README.md). The launcher requires one trusted recent agent on the target, plain-text obfuscation, and a cleanup check; APT29 also checks its fact source. If cleanup fails, inspect the activity log and restore the endpoint snapshot before another run.
+Open `http://127.0.0.1:8787` on the **same PC**. The server uses `config.json`; use `--config "C:\path\to\config.json"` if your config is elsewhere. It binds only to localhost.
 
-`collect` checks Wazuh and S1 independently. It skips an unreachable control; a reachable control that fails collection is marked failed. Check the saved collection status before interpreting an empty result. Use these commands for an existing run:
+1. Open **Run a scenario**. In **Lab status**, click **Check again** and resolve any blocking CALDERA, agent, or Wazuh check. The S1 check can be optional; if S1 is unavailable, its evidence will be marked not collected.
+2. Choose a scenario card and click **Launch**. Confirm the displayed endpoint and agent group. The dashboard runs one scenario at a time, checks its agent and cleanup, then collects Wazuh and S1 for the operation. Watch **Activity** for progress or errors; logs are saved in `console-logs/`.
+3. For APT29, use **Run Steps 1 + 2** on the Step 1 card so both stages finish before their evidence is collected. Then launch Step 3 on NASHUA and Step 4 on SCRANTON. Check the [stage targets, agent groups, and fact source](scenarios/README.md) before each launch. If cleanup fails, inspect **Activity** and restore the endpoint snapshot before another run.
+4. Open **Results** to choose a scenario and a saved run. Filter by tactic, technique, or outcome; open a row to inspect its matched evidence. **Export run report** downloads HTML for the selected run; use the browser's Print command for PDF. **Export CSV** and the Navigator buttons export the displayed findings.
+5. Open **Compare runs** to choose a scenario, then a baseline and later **different CALDERA execution**. This compares the same scenario at two times; recollecting one operation is not a second execution.
+6. Open **Control reports** to inspect the saved Wazuh/S1 source files and export a filtered file list.
 
-```powershell
-python .\bas.py collect-s1 --run ".\runs\<exact-run-folder>"
-python .\bas.py correlate-s1 --run ".\runs\<exact-run-folder>"
-python .\bas.py merge-results --run ".\runs\<exact-run-folder>"
-```
-
-`collect-s1` queries S1 again. `correlate-s1` rebuilds S1 matches from saved files without contacting a server. `merge-results` refreshes the combined CSV from saved evidence. Run `python .\bas.py <command> --help` for other options, including S1-only collection with `--operation`.
+To view saved runs without launching, run `python .\bas.py build-dashboard` and open `dashboard/index.html`. This offline page has **Show command** instead of **Launch**. Rebuild it after new runs to refresh its data; the live dashboard refreshes after collection.
 
 ## Read the saved results
 
@@ -86,14 +74,32 @@ Each run folder contains CALDERA execution data, available Wazuh alerts and arch
 
 A matching S1 command shows **process visibility**; it does not by itself prove an alert or technique detection. S1 Explore in this setup searches known threat stories, not every endpoint event. Do not report `not_assessable` as a detection miss. The framework does not score prevention from CALDERA exit status alone.
 
-## Use the dashboard
+## Collect from the command line
 
-- **Results:** filter by scenario and run, open an ability for its evidence, and **Export run report** as HTML; use the browser's Print command for PDF.
-- **Compare runs:** choose two different operation IDs for the same scenario to compare executions at different times. A repeat collection of one operation is not a second execution.
-- **Control reports:** inspect saved source files and export a filtered CSV.
-- **Run a scenario:** available in the **live** dashboard (`serve-dashboard`). The offline `dashboard/index.html` shows commands but cannot launch. Rebuild it after new runs to refresh the offline view.
+Use this section when an operation was launched directly in CALDERA or you do not want to use the dashboard launcher. Run commands from `automation/`:
 
-The live dashboard binds to localhost. Only one scenario launches at a time; progress and errors appear in **Activity** and `console-logs/`.
+```powershell
+python .\bas.py collect --list
+python .\bas.py collect --operation <operation-UUID>
+```
+
+For a multi-host operation, add `--host SCRANTON` to collect only that endpoint. `collect` checks Wazuh and S1 independently: an unreachable control is skipped; a reachable one that fails is marked failed. Check the saved collection status before treating an empty result as a detection miss.
+
+To launch without the browser, use `python .\bas.py run-scenario .\scenarios\discovery.json --collect`. For APT29 Steps 1 and 2, use:
+
+```powershell
+python .\bas.py run-scenario .\scenarios\apt29-s1-step-1.json .\scenarios\apt29-s1-step-2.json --collect-after-all
+```
+
+For a saved run, these commands respectively query S1 again, rebuild S1 matches from saved files, and refresh the combined CSV:
+
+```powershell
+python .\bas.py collect-s1 --run ".\runs\<exact-run-folder>"
+python .\bas.py correlate-s1 --run ".\runs\<exact-run-folder>"
+python .\bas.py merge-results --run ".\runs\<exact-run-folder>"
+```
+
+Use `python .\bas.py <command> --help` for more options, including S1-only collection with `collect-s1 --operation`.
 
 ## Troubleshooting
 
