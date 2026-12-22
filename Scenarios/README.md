@@ -84,7 +84,7 @@ unzip ~/caldera-scenarios.zip -d ~/bas-transfer
 - **Payload DIFFERENT:** The file differs from the original server's SHA-256 hash. An EMU update or different payload build may explain it; check the file's source and contents before using it. Do not change the reference hash just to pass the check.
 - **Missing payload:** See the [APT29 inventory](portable/README.md#payload-inventory-and-uploader-patch). The port supplies only the edited upload.ps1; build agents and create the lab certificate for this destination.
 - **Existing uploader or profile conflict:** The installer refuses unrecognized files. Inspect the difference. Use --upgrade on both install commands only for a known older bundle.
-- **EMU startup or pyminizip error:** Follow the [CALDERA startup troubleshooting](../README.md#caldera-startup-troubleshooting), then rerun the dry check.
+- **EMU startup or pyminizip error:** Follow the [CALDERA startup troubleshooting](../docs/caldera-installation.md#caldera-startup-troubleshooting), then rerun the dry check.
 
 ## Before any scenario
 

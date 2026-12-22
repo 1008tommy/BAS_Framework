@@ -35,7 +35,7 @@ Edit `config.json` for your lab:
 
 Missing secrets are requested at hidden prompts when needed. Environment variables `BAS_CALDERA_KEY`, `BAS_S1_API_TOKEN`, `BAS_SSH_PASSWORD`, and `BAS_SUDO_PASSWORD` override the corresponding config values. The standalone `run-scenario` command asks for the red key unless `BAS_CALDERA_KEY` is set; the live dashboard reads it from config. Keep `config.json` private; populated credentials are plaintext.
 
-Trust the Wazuh SSH host key once before collection: run `ssh <wazuh_user>@<wazuh_host>` and compare its fingerprint with `sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the manager. The collector PC must also resolve the S1 hostname and trust its certificate; follow the [S1 certificate steps](../README.md#sentinelone-certificate-on-windows-endpoints).
+Trust the Wazuh SSH host key once before collection: run `ssh <wazuh_user>@<wazuh_host>` and compare its fingerprint with `sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the manager. The collector PC must also resolve the S1 hostname and trust its certificate; follow the [S1 certificate steps](../docs/s1-installation.md#sentinelone-certificate-on-windows-endpoints).
 
 For a same-run Wazuh/S1 comparison, start all three servers and confirm the intended Sandcat and control agents are online. The collector can skip an unreachable control, but that run cannot compare both. Install the [portable scenarios](../Scenarios/README.md#transfer-all-scenarios) on CALDERA before launching. For APT29, check its payloads and fact source in the [lab guide](../docs/apt29-isolated-lab-setup.md).
 
@@ -108,8 +108,8 @@ Use `python .\bas.py <command> --help` for more options, including S1-only colle
 | CALDERA API returns `401` | Use the red API key in `caldera_red_api_key` or `BAS_CALDERA_KEY`; the web login password is different. |
 | No Sandcat or wrong endpoint | Start the intended VM/agent; check its host, group, and last seen time. APT29 stage groups are in [scenarios/README.md](scenarios/README.md). |
 | Wazuh SSH fails or times out | Check manager power/service, `wazuh_host`, SSH user/password, trusted host key, and current agent ID. TCP `22` alone does not prove authentication. |
-| Wazuh has no events or a `partial` archive | Confirm a new Sysmon event reaches `archives.json`. A malformed or unfinished archive line makes absence results not assessable; collection does not edit Wazuh logs. See the [Windows event setup](../README.md#windows-sysmon-and-wazuh-event-collection). |
-| S1 cannot be reached | Check `s1_url`, DNS, port `443`, certificate trust on the collector, API token, and the current agent UUID. See the [S1 checks](../README.md#sentinelone-checks-and-troubleshooting). |
+| Wazuh has no events or a `partial` archive | Confirm a new Sysmon event reaches `archives.json`. A malformed or unfinished archive line makes absence results not assessable; collection does not edit Wazuh logs. See the [Windows event setup](../docs/wazuh-installation.md#windows-sysmon-and-wazuh-event-collection). |
+| S1 cannot be reached | Check `s1_url`, DNS, port `443`, certificate trust on the collector, API token, and the current agent UUID. See the [S1 checks](../docs/s1-installation.md#sentinelone-checks-and-troubleshooting). |
 | S1 shows no new threat after a restore | Finish the operation and check the threat's Identified Time and agent UUID. If the restored agent remains stale, [redeploy it in that Windows VM](../docs/apt29-isolated-lab-setup.md#troubleshooting), then rerun. Older console threats can remain. |
 | S1 has no Explore match | Threat-scoped Explore may have no story for that host. Check collection status and time window; treat an unsupported ability as `not_assessable`. |
 | Dashboard shows old data or no Launch button | Rebuild the offline page; use `serve-dashboard` for the live launcher. Check **Activity** for failed launches or collection. |

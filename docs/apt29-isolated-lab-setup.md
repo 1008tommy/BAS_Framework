@@ -86,8 +86,8 @@ Get-LocalGroupMember -Group 'Administrators' | Where-Object Name -Like '*APT29La
 
 ## 3. Prepare the server and detection services
 
-1. For a fresh Ubuntu CALDERA VM, follow the [CALDERA 5.3.0 installation commands](../README.md#caldera-530-lab-installation). Enable Stockpile, EMU, and Sandcat. Verify EMU starts without the `pyminizip` error and keep CALDERA running while agents and operations are active.
-2. For a **new** Wazuh VM, install its manager, indexer, and dashboard with the [Wazuh single-server setup](https://documentation.wazuh.com/current/quickstart.html). Do not run that installer over an existing manager. Check `sudo systemctl status wazuh-manager`. In `/var/ossec/etc/ossec.conf`, set `<logall_json>yes</logall_json>` inside the existing `<global>` element and run `sudo systemctl restart wazuh-manager`; the collector needs `archives.json` for events without alerts.
+1. For a fresh Ubuntu CALDERA VM, follow the [CALDERA 5.3.0 installation commands](caldera-installation.md#install-caldera). Enable Stockpile, EMU, and Sandcat. Verify EMU starts without the `pyminizip` error and keep CALDERA running while agents and operations are active.
+2. For a **new** Wazuh VM, follow the [versioned Wazuh 4.x lab setup](wazuh-installation.md#install-or-start-the-wazuh-server) for the manager, indexer, and dashboard. Do not run its installer over an existing manager. Check `sudo systemctl status wazuh-manager`. In `/var/ossec/etc/ossec.conf`, set `<logall_json>yes</logall_json>` inside the existing `<global>` element and run `sudo systemctl restart wazuh-manager`; the collector needs `archives.json` for events without alerts.
 3. Start the supplied local S1 management console VM. From both Windows clients run `Test-NetConnection s1.apt29.test -Port 443`; it should resolve to `10.77.29.12` and succeed. Obtain the **Site Token** for the Windows agent from that console. The collection API uses a different token.
 
 ### Install Sysmon and Wazuh on both Windows clients
@@ -103,7 +103,7 @@ Get-WinEvent -LogName 'Microsoft-Windows-Sysmon/Operational' -MaxEvents 10 |
   Select-Object TimeCreated,Id
 ```
 
-If Sysmon is already installed, skip `sysmon -i`. To use standalone `Sysmon64.exe` and the broader Event IDs 1/5/11 policy, follow the [root Sysmon procedure](../README.md#windows-sysmon-and-wazuh-event-collection) **instead**. Verify a fresh process creation Event ID 1 locally.
+If Sysmon is already installed, skip `sysmon -i`. To use standalone `Sysmon64.exe` and the broader Event IDs 1/5/11 policy, follow the [Sysmon procedure](wazuh-installation.md#windows-sysmon-and-wazuh-event-collection) **instead**. Verify a fresh process creation Event ID 1 locally.
 
 Transfer a Wazuh MSI compatible with the installed manager to each isolated client. Replace the example MSI path with the file you have. The original enrollment names were `WindowsHost1` and `WindowsHost2`; these are separate from the Windows names and Wazuh agent IDs.
 
@@ -171,7 +171,7 @@ $ctl = Get-ChildItem "$env:ProgramFiles\SentinelOne" -Recurse -Filter SentinelCt
 & $ctl status
 ```
 
-Repeat certificate trust on the collector PC if it accesses the S1 API. The [root S1 troubleshooting steps](../README.md#sentinelone-checks-and-troubleshooting) cover DNS, TLS, and installer code `2034`.
+Repeat certificate trust on the collector PC if it accesses the S1 API. The [S1 troubleshooting steps](s1-installation.md#sentinelone-checks-and-troubleshooting) cover DNS, TLS, and installer code `2034`.
 
 ## 4. Port the APT29 profiles and set facts
 
@@ -268,7 +268,7 @@ Before calling the environment ready, confirm: both clients resolve the domain a
 | Step 2 fails | SCRANTON Downloads ZIP, elevated rights, staged `PsExec64.exe`, SMB `445`, pivot rights, and NASHUA callback. |
 | Step 3 fails | Test the SCRANTON share **from NASHUA** as the agent account; check both share and NTFS permissions, its test file, the executing user's `.txt`, and staged `sdelete64.exe`. |
 | Wazuh data missing | Check `sudo systemctl status wazuh-manager`, manager daemon status, agent services, local Sysmon Event ID 1, a fresh marker in `archives.json`, and the current Wazuh ID. If the manager was off during the operation, the empty evidence is not a valid detection miss. |
-| S1 installer reports `2034` or TLS error | Reboot once; verify DNS, port `443`, certificate hash and trust, and the current Site Token before reinstalling. Use the [S1 troubleshooting steps](../README.md#sentinelone-checks-and-troubleshooting). |
+| S1 installer reports `2034` or TLS error | Reboot once; verify DNS, port `443`, certificate hash and trust, and the current Site Token before reinstalling. Use the [S1 troubleshooting steps](s1-installation.md#sentinelone-checks-and-troubleshooting). |
 | S1 data missing or delayed | Check current agent UUID, DNS and certificate trust, threat Identified Time, and collection window. A command in threat-scoped Explore is process telemetry, not necessarily an individual alert. |
 | S1 Hunting reports cloud connectivity unavailable | Threats and their threat-scoped Explore stories can still work on the local console, but full Deep Visibility Hunting is unavailable until its cloud connection is configured. Use the available threat evidence and mark unsupported ability matches as not assessable. |
 | No new S1 threat after a snapshot restore | Finish Step 2 and allow for reporting delay. Check the threat's Identified Time, the current online agent UUID, hash, and collection window. If the restored agent remains stale or no fresh event appears after these checks, **redeploy the S1 agent inside the affected Windows VM** with the current console package and Site Token (or restore a clean pre-agent snapshot and install it). Verify the new agent is online, then rerun the test. Old threats and offline duplicate endpoints remain in console history; redeployment does not guarantee every ability will alert. |
