@@ -31,6 +31,7 @@ DISCOVERY_PROFILE_HASHES = {
     "6ba32f690d2915ffc4301f07d8f60569046d58392c0f287a92a561914c12728e",
     "ede1dbb3504abefe1fd3ebc97d3e0bf05ab49b9604d61641fe3ac962a2dbee74",
 }
+SHELLCODE_ABILITY_ID = "a42dfc86-12f0-4f06-b0cf-24830c7f61f4"
 OLD_DEFENDER_ABILITY = "d8dbc446fea6514a712803194b10cb75.yml"
 OLD_DEFENDER_HASHES = {
     "820fe3b093ef89ef614cfff03a150e307d886ee3232874d1fc4f7dcf12133b1a",
@@ -71,8 +72,8 @@ def install(caldera_root, upgrade=False, apply=True):
     adversary_files = [path for path in all_adversaries if path.stem not in apt_profile_ids]
     source_files = sorted((HERE / "sources").glob("*.yml"))
     payload = SCENARIOS / "required-payloads" / "lab-note.ps1"
-    if (len(all_abilities) != 27 or len(all_adversaries) != 9
-            or len(ability_files) != 15 or len(adversary_files) != 5
+    if (len(all_abilities) != 27 or len(all_adversaries) != 10
+            or len(ability_files) != 15 or len(adversary_files) != 6
             or len(source_files) != 1 or not payload.is_file()):
         raise SystemExit("Bundle is incomplete; check that the correct branch was cloned")
 
@@ -84,6 +85,11 @@ def install(caldera_root, upgrade=False, apply=True):
     transfers += [(path, root / "data" / "sources" / path.name) for path in source_files]
     transfers.append((payload, root / "plugins" / "stockpile" / "payloads" / payload.name))
 
+    shellcode_available = any((root / "data" / "abilities").rglob(f"{SHELLCODE_ABILITY_ID}.yml"))
+    shellcode_available |= any((root / "plugins").glob(f"*/data/abilities/**/{SHELLCODE_ABILITY_ID}.yml"))
+    if not shellcode_available:
+        print(f"NOTICE: Shellcode Scenario Lab needs existing ability {SHELLCODE_ABILITY_ID}; "
+              "this port installs its profile only. Add the ability separately before running it.")
     conflicts = []
     replacements = set()
     obsolete = root / "data" / "abilities" / "discovery" / OLD_DEFENDER_ABILITY
@@ -137,7 +143,7 @@ def install(caldera_root, upgrade=False, apply=True):
     if remove_obsolete:
         obsolete.unlink()
     noun = "file" if copied == 1 else "files"
-    print(f"Installed {copied} {noun}; updated {replaced} known earlier bundle files; removed {int(remove_obsolete)} obsolete Defender ability; {matched} already matched. Restart CALDERA and verify the five profiles.")
+    print(f"Installed {copied} {noun}; updated {replaced} known earlier bundle files; removed {int(remove_obsolete)} obsolete Defender ability; {matched} already matched. Restart CALDERA and verify the six small-lab profiles.")
 
 
 if __name__ == "__main__":

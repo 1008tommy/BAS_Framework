@@ -165,7 +165,7 @@ def load_scenarios(scenarios_dir, exports_dir=EXPORTS):
                       "expected_techniques": spec.get("expected_techniques", []),
                       "target_host": spec.get("target_host"),
                       "target_group": spec.get("target_group"),
-                      "chain_next": spec.get("chain_next"),
+                      "chain_steps": spec.get("chain_steps", []),
                       "launch_note": spec.get("launch_note"),
                       "file": f"scenarios/{path.name}"})
     return specs
@@ -547,6 +547,14 @@ td.time,td.num{font-variant-numeric:tabular-nums;color:var(--ink2)}
 .crow .cdetail{color:var(--ink2);overflow-wrap:anywhere}
 .scn{display:grid;grid-template-columns:repeat(auto-fill,minmax(264px,1fr));gap:12px}
 .scard{border:1px solid var(--line);border-radius:9px;padding:14px 15px;display:flex;flex-direction:column;gap:9px}
+.scard.apt29{grid-column:1/-1}
+.apt-stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px}
+.apt-stage{display:flex;align-items:flex-start;gap:9px;padding:10px;border:1px solid var(--line);border-radius:7px;cursor:pointer}
+.apt-stage input{margin-top:3px;accent-color:var(--accent)}
+.apt-stage>div{min-width:0;flex:1}
+.apt-stage strong{display:block;font-size:13px}
+.apt-stage small{display:block;color:var(--muted);line-height:1.45}
+.apt-stage .thin{width:100%;margin:5px 0 2px}
 .scard h3{margin:0;font-size:14px;font-weight:600}
 .scard .sid{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-size:11.5px;color:var(--muted);margin-top:-6px}
 .tags{display:flex;flex-wrap:wrap;gap:5px}
@@ -555,6 +563,9 @@ td.time,td.num{font-variant-numeric:tabular-nums;color:var(--ink2)}
 .pill{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-size:11.5px;color:var(--ink2);border:1px solid var(--line);border-radius:5px;padding:0 6px}
 .last{display:flex;flex-direction:column;gap:6px}
 .scard .act{margin-top:auto;padding-top:2px}
+.scard .act details{margin-top:8px}
+.scard .act summary{cursor:pointer;font-size:12px;color:var(--ink2)}
+.scard .act details .btn{margin-top:8px}
 .jobstate{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--ink2)}
 #log{margin:0;background:var(--sunken);border:1px solid var(--line2);border-radius:8px;padding:12px 14px;max-height:440px;overflow:auto;font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-size:12.5px;line-height:1.55;color:var(--ink2);white-space:pre-wrap}
 .lognote{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px;font-size:13px;color:var(--ink2)}
@@ -1229,13 +1240,22 @@ async function poll(job, live){
   } catch (e) { busy(false); polling = null; setJob("bad", "Lost contact with the console", e.message); }
 }
 function follow(job){ if (polling === job) return; polling = job; poll(job, true); }
-let checkedScenario = "";
-async function preflight(scenario = checkedScenario){
-  checkedScenario = scenario;
+let checkedScenario = "", checkedFull = false;
+async function preflight(scenario = checkedScenario, full = checkedFull, steps = null){
+  checkedScenario = scenario; checkedFull = full;
   const box = $("pre");
   box.replaceChildren(checkRow("wait", "Checking", "Caldera, the Sandcat agent, the Wazuh agent and SentinelOne"));
   let checks;
-  try { const r = await fetch("api/preflight" + (scenario ? "?scenario=" + encodeURIComponent(scenario) : "")), j = await r.json(); if (!r.ok) throw new Error(j.error || "HTTP " + r.status); checks = j.checks; }
+  try {
+    const params = new URLSearchParams();
+    if (scenario) params.set("scenario", scenario);
+    if (full) params.set("full", "1");
+    if (steps) steps.forEach(name => params.append("steps", name));
+    const query = params.toString();
+    const r = await fetch("api/preflight" + (query ? "?" + query : "")), j = await r.json();
+    if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+    checks = j.checks;
+  }
   catch (e) { checks = [{name: "Lab check", ok: false, detail: e.message}]; }
   /* an optional check (SentinelOne) warns but never blocks a launch */
   box.replaceChildren(...checks.map(c => checkRow(c.ok ? "ok" : c.optional ? "warn" : "bad", c.name, c.detail)));
@@ -1243,26 +1263,32 @@ async function preflight(scenario = checkedScenario){
   return checks;
 }
 function checkRow(kind, name, detail){ const row = el("div", "crow"); row.append(icon(kind), el("span", "cname", name), el("span", "cdetail", detail)); return row; }
-async function launch(sp, chained = false){
+async function launch(sp, chained = false, steps = null){
   const host = sp.target_host || DATA.default_host || "the configured Windows host";
   const group = sp.target_group || DATA.default_group || "the configured group";
-  const label = chained ? `${sp.name || sp.scenario}, then ${sp.chain_next}` : (sp.name || sp.scenario);
-  if (!confirm(`Launch ${label} on ${host} (group ${group})?\n\n${sp.launch_note || "This runs the scenario in the lab."}`)) return;
+  if (steps && !steps.length) { setJob("bad", "Select a stage", "Choose at least one APT29 step."); return; }
+  const label = steps ? `APT29 Steps ${steps.map(name => name.split("-").pop()).join(", ")}` : chained ? "the full APT29 sequence (Steps 1-4)" : (sp.name || sp.scenario);
+  const selectedSpecs = steps?.map(name => DATA.scenarios.find(item => item.scenario === name)) || [];
+  const target = steps ? [...new Set(selectedSpecs.map(item => item?.target_host).filter(Boolean))].join(" and ") : chained ? "SCRANTON and NASHUA using their configured agent groups" : `${host} (group ${group})`;
+  const note = steps ? "Selected stages run in order. Step 4 may reboot SCRANTON." : sp.launch_note || "This runs the scenario in the lab.";
+  if (!confirm(`Launch ${label} on ${target}?\n\n${note}`)) return;
   setJob("wait", "Checking the lab before launch", "");
-  const failed = (await preflight(sp.scenario)).filter(c => !c.ok && !c.optional);
+  const failed = (await preflight(sp.scenario, chained, steps)).filter(c => !c.ok && !c.optional);
   if (failed.length) { setJob("bad", "Not launched", failed.map(c => `${c.name}: ${c.detail}`).join("\n")); return; }
   try {
-    const r = await fetch("api/launch", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({scenario: sp.scenario, chained})});
+    const r = await fetch("api/launch", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({scenario: sp.scenario, chained, ...(steps ? {steps} : {})})});
     const j = await r.json();
     if (r.status === 409 && j.job) { follow(j.job); return; }
     if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
     follow(j.job);
   } catch (e) { setJob("bad", "Launch failed", e.message); }
 }
-function showCmd(sp, chained = false){
-  const next = chained ? ` scenarios/${sp.chain_next}.json` : "";
-  const flag = chained ? "--collect-after-all" : "--collect";
-  setJob("wait", "Command for " + (sp.name || sp.scenario), `Run in the collector folder on the lab laptop:\n\n    python bas.py run-scenario ${sp.file}${next} ${flag}\n\nIt collects Wazuh and SentinelOne for each operation and rebuilds this report.`);
+function showCmd(sp, chained = false, steps = null){
+  if (steps && !steps.length) { setJob("bad", "Select a stage", "Choose at least one APT29 step."); return; }
+  const files = steps ? steps.map(name => `scenarios/${name}.json`).join(" ")
+    : sp.file + (chained ? (sp.chain_steps || []).map(name => ` scenarios/${name}.json`).join("") : "");
+  const flag = chained || steps ? "--collect-after-all" : "--collect";
+  setJob("wait", "Command for " + (sp.name || sp.scenario), `Run in the collector folder on the lab laptop:\n\n    python bas.py run-scenario ${files} ${flag}\n\nIt collects Wazuh and SentinelOne for each operation and rebuilds this report.`);
 }
 function lastRun(sp){
   const runs = DATA.runs.filter(r => r.profile?.adversary_id === sp.adversary_id ||
@@ -1272,9 +1298,55 @@ function lastRun(sp){
   const rows = DATA.rows.filter(r => r.run_id === latest);
   return rows.length ? rows : null;
 }
+function apt29StageLastRun(rows){
+  const summary = el("div", "apt-stage-last");
+  if (!rows) { summary.append(el("small", null, "Not run yet")); return summary; }
+  const n = rows.length, alerts = rows.filter(hasMatchedAlert).length;
+  const wazuhTelemetry = rows.filter(row => row.outcome === "telemetry_only").length;
+  const commandMatches = rows.filter(row => row.s1_command_evidence === "matched").length;
+  const linkedIndicators = rows.filter(CONTROL.s1.detected).length;
+  const s1Collected = rows.some(row => row.s1_assessment !== "not_collected");
+  const s1Assessable = rows.some(row => row.s1_outcome !== "not_assessable");
+  summary.append(el("small", null, `Last run ${fmtTime(rows[0].run_utc)}`),
+    segBar(rows, false, "wazuh"),
+    el("small", null, `Wazuh: ${alerts} matched alerts; ${wazuhTelemetry} telemetry-only`),
+    segBar(rows, false, "s1"),
+    el("small", null, !s1Collected ? "S1: not collected" : !s1Assessable
+      ? "S1: not assessable for this run"
+      : `S1: ${commandMatches} of ${n} process commands matched; ${linkedIndicators} indicator-linked`));
+  return summary;
+}
+function renderApt29Card(root){
+  const order = [root.scenario, ...(root.chain_steps || [])];
+  const stages = order.map(name => DATA.scenarios.find(item => item.scenario === name)).filter(Boolean);
+  const card = el("div", "scard apt29"), choices = el("div", "apt-stages"), act = el("div", "act");
+  card.append(el("h3", null, "APT29 S1"),
+    el("p", "small", "Select stages to run in order. Each selected stage saves its own CALDERA operation and control results."));
+  stages.forEach((stage, index) => {
+    const row = el("label", "apt-stage"), box = el("input"), details = el("div");
+    box.type = "checkbox"; box.value = stage.scenario; box.checked = index < 3;
+    const previous = lastRun(stage);
+    details.append(el("strong", null, `Step ${index + 1}: ${stage.name.replace(/^APT29 S1 Step [1-4] - /, "")}`),
+      el("small", null, `${stage.target_host} · ${stage.target_group}`),
+      apt29StageLastRun(previous));
+    row.append(box, details); choices.append(row);
+  });
+  card.append(choices,
+    el("p", "small", "Blue = matched alert or indicator; orange = telemetry without one; gray = not assessable."),
+    el("p", "small", "Step 1 creates the Step 2 agent; Step 2 creates the Step 3 agent. Step 4 may reboot SCRANTON. Skipped prerequisite stages need their agents already running."));
+  const button = el("button", SERVED ? "btn pri launch" : "btn", SERVED ? "Run selected APT29 stages" : "Show selected command");
+  button.type = "button";
+  button.onclick = () => {
+    const selected = [...choices.querySelectorAll("input:checked")].map(input => input.value);
+    return SERVED ? launch(root, false, selected) : showCmd(root, false, selected);
+  };
+  act.append(button); card.append(act); return card;
+}
 function renderScenarios(){
   const wrap = $("scn"); wrap.replaceChildren();
   (DATA.scenarios || []).forEach(sp => {
+    if (sp.chain_steps?.length) { wrap.append(renderApt29Card(sp)); return; }
+    if (/^apt29-s1-step-[2-4]$/.test(sp.scenario || "")) return;
     const card = el("div", "scard"), tags = el("div", "tags"), pills = el("div", "pills"), last = el("div", "last"), act = el("div", "act"), rows = lastRun(sp);
     (sp.tactics || []).forEach(t => tags.append(el("span", "tag", tacticName(t))));   // from the scenario's CALDERA export
     (sp.expected_techniques || []).forEach(t => pills.append(el("span", "pill", t)));
@@ -1287,12 +1359,8 @@ function renderScenarios(){
           : "SentinelOne: not collected for this run"));
     }
     else last.append(el("div", "small", "Not run yet"));
-    const b = el("button", SERVED ? "btn pri launch" : "btn", SERVED ? "Launch" : "Show command");
-    b.type = "button"; b.onclick = () => SERVED ? launch(sp) : showCmd(sp); act.append(b);
-    if (sp.chain_next) {
-      const chain = el("button", SERVED ? "btn launch" : "btn", SERVED ? "Run Steps 1 + 2" : "Show Steps 1 + 2 command");
-      chain.type = "button"; chain.onclick = () => SERVED ? launch(sp, true) : showCmd(sp, true); act.append(chain);
-    }
+    const single = el("button", SERVED ? "btn pri launch" : "btn", SERVED ? "Launch" : "Show command");
+    single.type = "button"; single.onclick = () => SERVED ? launch(sp) : showCmd(sp); act.append(single);
     card.append(el("h3", null, sp.name || sp.scenario), el("div", "sid", sp.file || sp.scenario));
     if (sp.target_host) card.append(el("div", "small", `Target: ${sp.target_host} · group ${sp.target_group}`));
     if (sp.launch_note) card.append(el("p", "small", sp.launch_note));
@@ -1308,7 +1376,7 @@ function renderRun(){
     return;
   }
   $("runMode").textContent = SERVED
-    ? "Connected to the local control console. Each launch checks its target, then collects Wazuh and SentinelOne for that operation. Run the four APT29 stages in order."
+    ? "Connected to the local control console. Select APT29 stages and run them in order; other scenarios launch individually."
     : "Static report opened as a file. Start python bas.py serve-dashboard to check the lab and launch from this page.";
   renderScenarios();
   if (!SERVED) {

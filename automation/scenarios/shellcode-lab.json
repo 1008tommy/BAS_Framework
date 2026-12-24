@@ -1,0 +1,14 @@
+{
+  "scenario": "shellcode-lab",
+  "name": "Shellcode Scenario Lab",
+  "evaluation_objective": "Check whether Wazuh and S1 record the calculator shellcode demonstration.",
+  "adversary_id": "68961ee9-9be6-4fdc-9783-91e7d42d7aff",
+  "planner": "atomic",
+  "source": null,
+  "obfuscator": "plain-text",
+  "jitter": "2/8",
+  "expected_techniques": [
+    "T1055"
+  ],
+  "launch_note": "Requires existing CALDERA Windows shellcode_amd64 ability a42dfc86-12f0-4f06-b0cf-24830c7f61f4. The port supplies only the scenario profile."
+}

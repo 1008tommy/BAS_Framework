@@ -12,6 +12,6 @@
   "obfuscator": "plain-text",
   "jitter": "2/8",
   "expected_techniques": ["T1036.002"],
-  "chain_next": "apt29-s1-step-2",
-  "launch_note": "Requires the APT29 payloads on CALDERA. Starts the rtlo_group agent for Step 2."
+  "chain_steps": ["apt29-s1-step-2", "apt29-s1-step-3", "apt29-s1-step-4"],
+  "launch_note": "Full run covers SCRANTON and NASHUA; Step 4 may reboot SCRANTON. Requires APT29 payloads and lab facts."
 }

@@ -223,6 +223,23 @@ class DashboardLaunchTests(unittest.TestCase):
                                            "day-1-lateral-movement", "NASHUA")
             wazuh.assert_called_once_with(json.loads(config.read_text()), "NASHUA")
 
+    def test_full_apt29_preflight_checks_both_wazuh_hosts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "config.json"
+            settings = {"caldera_url": "http://lab:8888", "windows_host": "SCRANTON",
+                        "s1_url": "https://s1.test"}
+            config.write_text(json.dumps(settings))
+            with patch.object(serve_dashboard, "CONFIG", config), \
+                 patch.object(serve_dashboard, "Caldera") as caldera, \
+                 patch.object(serve_dashboard, "check_target", return_value={"paw": "first", "last_seen": "now"}) as target, \
+                 patch.object(serve_dashboard, "wazuh_agent_status", return_value="active") as wazuh, \
+                 patch.object(serve_dashboard, "s1_agent_status", return_value="online") as s1:
+                checks = serve_dashboard.preflight("apt29-s1-step-1", full=True)
+            self.assertTrue(all(c["ok"] for c in checks))
+            target.assert_called_once_with(caldera.return_value.agents.return_value, "red", "SCRANTON")
+            self.assertEqual([c.args[1] for c in wazuh.call_args_list], ["SCRANTON", "NASHUA"])
+            self.assertEqual([c.args[1] for c in s1.call_args_list], ["SCRANTON", "NASHUA"])
+
     def test_wazuh_agent_lookup_uses_selected_hosts_id(self):
         config = {"windows_host": "SCRANTON", "wazuh_agent_id": "004",
                   "wazuh_agent_ids": {"SCRANTON": "004", "NASHUA": "005"}}
@@ -295,14 +312,17 @@ class DashboardLaunchTests(unittest.TestCase):
             self.assertEqual(command[command.index("--config") + 1], str(selected))
             self.assertEqual(serve_dashboard.JOBS["job"]["state"], "done")
 
-    def test_dashboard_chain_launches_two_stages_before_collection(self):
+    def test_dashboard_full_apt29_launches_four_stages_before_collection(self):
         scenarios = build_dashboard.load_scenarios(serve_dashboard.SCENARIOS)
         step_one = next(spec for spec in scenarios if spec["scenario"] == "apt29-s1-step-1")
-        self.assertEqual(step_one["chain_next"], "apt29-s1-step-2")
+        self.assertEqual(step_one["chain_steps"],
+                         ["apt29-s1-step-2", "apt29-s1-step-3", "apt29-s1-step-4"])
         command = serve_dashboard.scenario_command("apt29-s1-step-1", chained=True)
         self.assertEqual(command[2], "run-scenario")
         self.assertTrue(command[3].endswith("apt29-s1-step-1.json"))
         self.assertTrue(command[4].endswith("apt29-s1-step-2.json"))
+        self.assertTrue(command[5].endswith("apt29-s1-step-3.json"))
+        self.assertTrue(command[6].endswith("apt29-s1-step-4.json"))
         self.assertEqual(command[-1], "--collect-after-all")
         with tempfile.TemporaryDirectory() as directory:
             config = Path(directory) / "config.json"
@@ -313,8 +333,59 @@ class DashboardLaunchTests(unittest.TestCase):
                 handler, responses = self.request({"scenario": "apt29-s1-step-1", "chained": True})
                 handler.do_POST()
             self.assertEqual(responses[0][0], 200)
-            self.assertEqual(worker.call_args.kwargs["args"][1:], ("apt29-s1-step-1", True))
-        self.assertIn(b"Run Steps 1 + 2", serve_dashboard.render_page())
+            self.assertEqual(worker.call_args.kwargs["args"][1:], ("apt29-s1-step-1", True, None))
+        page = serve_dashboard.render_page()
+        self.assertIn(b"Run selected APT29 stages", page)
+        self.assertIn(b"renderApt29Card", page)
+
+    def test_selected_apt29_subset_uses_separate_operations_and_checked_hosts(self):
+        stages = ["apt29-s1-step-1", "apt29-s1-step-2", "apt29-s1-step-3"]
+        command = serve_dashboard.scenario_command("apt29-s1-step-1", steps=stages)
+        self.assertEqual([Path(item).stem for item in command[3:6]], stages)
+        self.assertEqual(command[-1], "--collect-after-all")
+        config_data = {"caldera_url": "http://lab:8888", "windows_host": "SCRANTON",
+                       "s1_url": "https://s1.test"}
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "config.json"
+            config.write_text(json.dumps(config_data))
+            with patch.object(serve_dashboard, "CONFIG", config), \
+                 patch.object(serve_dashboard, "Caldera") as caldera, \
+                 patch.object(serve_dashboard, "check_target", return_value={"paw": "first", "last_seen": "now"}) as target, \
+                 patch.object(serve_dashboard, "wazuh_agent_status", return_value="active") as wazuh, \
+                 patch.object(serve_dashboard, "s1_agent_status", return_value="online") as s1, \
+                 patch.dict(serve_dashboard.JOBS, {}, clear=True), \
+                 patch.object(serve_dashboard.threading, "Thread") as worker:
+                checks = serve_dashboard.preflight("apt29-s1-step-1", steps=stages)
+                self.assertTrue(all(item["ok"] for item in checks))
+                target.assert_called_once_with(caldera.return_value.agents.return_value, "red", "SCRANTON")
+                self.assertEqual([item.args[1] for item in wazuh.call_args_list], ["SCRANTON", "NASHUA"])
+                self.assertEqual([item.args[1] for item in s1.call_args_list], ["SCRANTON", "NASHUA"])
+                handler, responses = self.request({"scenario": "apt29-s1-step-1", "steps": stages})
+                handler.do_POST()
+                self.assertEqual(responses[0][0], 200)
+                self.assertEqual(worker.call_args.kwargs["args"][1:],
+                                 ("apt29-s1-step-1", False, stages))
+
+    def test_selected_apt29_step_three_checks_nashua_agent(self):
+        config_data = {"caldera_url": "http://lab:8888", "windows_host": "SCRANTON"}
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "config.json"
+            config.write_text(json.dumps(config_data))
+            with patch.object(serve_dashboard, "CONFIG", config), \
+                 patch.object(serve_dashboard, "Caldera") as caldera, \
+                 patch.object(serve_dashboard, "check_target", return_value={"paw": "third", "last_seen": "now"}) as target, \
+                 patch.object(serve_dashboard, "wazuh_agent_status", return_value="active") as wazuh:
+                checks = serve_dashboard.preflight("apt29-s1-step-1", steps=["apt29-s1-step-3"])
+            self.assertTrue(all(item["ok"] for item in checks))
+            target.assert_called_once_with(caldera.return_value.agents.return_value,
+                                           "day-1-lateral-movement", "NASHUA")
+            wazuh.assert_called_once_with(config_data, "NASHUA")
+
+    def test_selected_apt29_stage_list_rejects_missing_duplicates_and_wrong_order(self):
+        for steps in ([], ["apt29-s1-step-2", "apt29-s1-step-1"],
+                      ["apt29-s1-step-1", "apt29-s1-step-1"], ["discovery"]):
+            with self.subTest(steps=steps), self.assertRaisesRegex(ValueError, "Select one or more"):
+                serve_dashboard.scenario_command("apt29-s1-step-1", steps=steps)
 
     def test_launch_creates_trackable_job(self):
         with tempfile.TemporaryDirectory() as directory:

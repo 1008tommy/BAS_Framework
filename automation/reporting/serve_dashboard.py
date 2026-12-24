@@ -134,15 +134,14 @@ def s1_agent_status(config, host=None):
     return f"agent {current.get('agentVersion') or ''} on {host} is online{identity}".replace("  ", " ")
 
 
-def preflight(scenario=None):
-    """Lab checks shown before Launch: Caldera, the Sandcat agent, the Wazuh agent and, if configured, S1.
-
-    The S1 check is optional: when it fails the page warns, and a launch still collects Wazuh.
-    """
+def preflight(scenario=None, full=False, steps=None):
+    """Check the first selected agent and the control agents on selected hosts."""
     config = json.loads(CONFIG.read_text(encoding="utf-8-sig"))
-    spec = load_spec(SCENARIOS / f"{scenario}.json") if scenario else {}
-    host = spec.get("target_host") or config["windows_host"]
-    group = spec.get("target_group") or config.get("caldera_group", "red")
+    specs = selected_specs(scenario, chained=full, steps=steps) if scenario else [{}]
+    initial = specs[0]
+    host = initial.get("target_host") or config["windows_host"]
+    group = initial.get("target_group") or config.get("caldera_group", "red")
+    hosts = list(dict.fromkeys(spec.get("target_host") or config["windows_host"] for spec in specs))
     client = Caldera(config["caldera_url"], os.environ.get("BAS_CALDERA_KEY", ""))
 
     def caldera():
@@ -152,14 +151,18 @@ def preflight(scenario=None):
     def sandcat():
         agent = check_target(client.agents(), group, host)
         return f"{agent.get('paw')} on {host}, last seen {agent.get('last_seen')}"
-    checks = [check("Caldera", caldera), check("Sandcat agent", sandcat),
-              check("Wazuh agent", lambda: wazuh_agent_status(config, host))]
-    if config.get("s1_url"):
-        s1 = check("SentinelOne agent", lambda: s1_agent_status(config, host))
-        s1["optional"] = True
-        if not s1["ok"]:
-            s1["detail"] += "; a launch still runs and collects Wazuh only"
-        checks.append(s1)
+    checks = [check("Caldera", caldera), check("Sandcat agent", sandcat)]
+    for target in hosts:
+        suffix = f" ({target})" if len(hosts) > 1 else ""
+        checks.append(check(f"Wazuh agent{suffix}",
+                            lambda target=target: wazuh_agent_status(config, target)))
+        if config.get("s1_url"):
+            s1 = check(f"SentinelOne agent{suffix}",
+                       lambda target=target: s1_agent_status(config, target))
+            s1["optional"] = True
+            if not s1["ok"]:
+                s1["detail"] += "; a launch still runs and collects Wazuh only"
+            checks.append(s1)
     return checks
 
 
@@ -167,26 +170,45 @@ def valid_scenarios():
     return {s["scenario"] for s in bd.load_scenarios(SCENARIOS) if s.get("scenario")}
 
 
-def scenario_command(scenario, chained=False):
-    """Build a launch command from validated local scenario specs."""
+def selected_specs(scenario, chained=False, steps=None):
+    """Resolve an ordered APT29 subset or a single ordinary scenario."""
     spec = load_spec(SCENARIOS / f"{scenario}.json")
-    command = [sys.executable, str(HERE / "bas.py"), "run-scenario",
-               str(SCENARIOS / f"{scenario}.json")]
-    if chained:
-        next_scenario = spec.get("chain_next")
-        if not next_scenario or next_scenario not in valid_scenarios():
-            raise ValueError(f"No valid follow-up scenario configured for {scenario}")
-        command.append(str(SCENARIOS / f"{next_scenario}.json"))
-    command.extend(("--config", str(CONFIG), "--collect-after-all" if chained else "--collect"))
+    names = [scenario]
+    if chained or steps is not None:
+        following = spec.get("chain_steps")
+        known = valid_scenarios()
+        if (not isinstance(following, list) or not following
+                or any(not isinstance(name, str) or name not in known for name in following)
+                or len(set(names + following)) != 1 + len(following)):
+            raise ValueError(f"No valid APT29 stage sequence configured for {scenario}")
+        ordered = names + following
+        if steps is not None:
+            if (not isinstance(steps, list) or not steps
+                    or any(not isinstance(name, str) for name in steps)
+                    or steps != [name for name in ordered if name in steps]):
+                raise ValueError("Select one or more APT29 stages in order")
+            names = steps
+        else:
+            names = ordered
+    return [load_spec(SCENARIOS / f"{name}.json") for name in names]
+
+
+def scenario_command(scenario, chained=False, steps=None):
+    """Build a launch command from validated local scenario specs."""
+    specs = selected_specs(scenario, chained=chained, steps=steps)
+    command = [sys.executable, str(HERE / "bas.py"), "run-scenario"]
+    command.extend(str(SCENARIOS / f"{spec['scenario']}.json") for spec in specs)
+    command.extend(("--config", str(CONFIG),
+                    "--collect-after-all" if (chained or steps is not None) else "--collect"))
     return command
 
 
-def run_job(job, scenario, chained=False):
+def run_job(job, scenario, chained=False, steps=None):
     try:
         # No keyboard input: a child that would prompt fails or skips instead of stalling the job.
         # Unbuffered output lets the page show each collector's progress as it happens.
         process = subprocess.Popen(
-            scenario_command(scenario, chained),
+            scenario_command(scenario, chained, steps),
             cwd=str(HERE), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, env=dict(os.environ, PYTHONUNBUFFERED="1"))
         for line in process.stdout:
@@ -225,10 +247,17 @@ class Handler(BaseHTTPRequestHandler):
         elif route.path == "/api/preflight":
             if not CONFIG.is_file():
                 return self._send(503, b'{"error":"config.json is missing"}')
-            scenario = parse_qs(route.query).get("scenario", [""])[0]
+            params = parse_qs(route.query)
+            scenario = params.get("scenario", [""])[0]
             if scenario and scenario not in valid_scenarios():
                 return self._send(400, b'{"error":"unknown scenario"}')
-            self._send(200, json.dumps({"checks": preflight(scenario or None)}).encode())
+            full = params.get("full", ["0"])[0] == "1"
+            steps = params.get("steps")
+            try:
+                checks = preflight(scenario or None, full=full, steps=steps)
+            except (OSError, ValueError) as error:
+                return self._send(400, json.dumps({"error": str(error)}).encode())
+            self._send(200, json.dumps({"checks": checks}).encode())
         else:
             self._send(404, b'{"error":"not found"}')
 
@@ -240,17 +269,17 @@ class Handler(BaseHTTPRequestHandler):
             request = json.loads(self.rfile.read(length) or b"{}")
             scenario = request.get("scenario")
             chained = request.get("chained", False)
+            steps = request.get("steps")
         except ValueError:
             return self._send(400, b'{"error":"bad json"}')
         if scenario not in valid_scenarios():
             return self._send(400, json.dumps({"error": f"unknown scenario {scenario!r}"}).encode())
         if not isinstance(chained, bool):
             return self._send(400, b'{"error":"chained must be a boolean"}')
-        if chained:
-            try:
-                scenario_command(scenario, True)
-            except (OSError, ValueError) as error:
-                return self._send(400, json.dumps({"error": str(error)}).encode())
+        try:
+            scenario_command(scenario, chained, steps)
+        except (OSError, ValueError) as error:
+            return self._send(400, json.dumps({"error": str(error)}).encode())
         if not CONFIG.is_file():
             return self._send(503, b'{"error":"config.json is missing; copy and edit config.example.json first"}')
         with JOB_LOCK:
@@ -262,10 +291,11 @@ class Handler(BaseHTTPRequestHandler):
                     "job": active_job,
                 }).encode())
             job = uuid.uuid4().hex[:8]
-            label = f"{scenario} + follow-up" if chained else scenario
+            label = ("APT29 (" + ", ".join(name.rsplit("-", 1)[-1] for name in steps) + ")"
+                     if steps is not None else "Full APT29 (Steps 1-4)" if chained else scenario)
             JOBS[job] = {"state": "running", "log": [f"Launching {label} ..."], "scenario": label,
                          "started": datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")}
-        threading.Thread(target=run_job, args=(job, scenario, chained), daemon=True).start()
+        threading.Thread(target=run_job, args=(job, scenario, chained, steps), daemon=True).start()
         self._send(200, json.dumps({"job": job}).encode())
 
     def log_message(self, *args):

@@ -9,7 +9,7 @@ Use `bas.py` to launch the packaged CALDERA lab scenarios, collect Wazuh and Sen
 | `bas.py` | One command entry point. Run `python .\bas.py --help` for all commands. |
 | `config.example.json` | Template for local server addresses, API keys, Wazuh SSH access, and endpoint IDs. Copy to `config.json`; keep that file private. |
 | `collection/` | CALDERA, Wazuh, and S1 collection and ability matching. |
-| `scenarios/` | Launch specifications for five small labs and four APT29 stages. See the [scenario targets and order](scenarios/README.md). |
+| `scenarios/` | Launch specifications for six small labs and four APT29 stages. See the [scenario targets and order](scenarios/README.md). |
 | `reporting/` | Dashboard builder, local web server, and report code. |
 | `dashboard/` | Generated offline dashboard and exports. |
 | `runs/` | Saved operation evidence and scored results, one folder per host. |
@@ -50,8 +50,8 @@ python .\bas.py serve-dashboard
 Open `http://127.0.0.1:8787` on the **same PC**. The server uses `config.json`; use `--config "C:\path\to\config.json"` if your config is elsewhere. It binds only to localhost.
 
 1. Open **Run a scenario**. In **Lab status**, click **Check again** and resolve any blocking CALDERA, agent, or Wazuh check. The S1 check can be optional; if S1 is unavailable, its evidence will be marked not collected.
-2. Choose a scenario card and click **Launch**. Confirm the displayed endpoint and agent group. The dashboard runs one scenario at a time, checks its agent and cleanup, then collects Wazuh and S1 for the operation. Watch **Activity** for progress or errors; logs are saved in `console-logs/`.
-3. For APT29, use **Run Steps 1 + 2** on the Step 1 card so both stages finish before their evidence is collected. Then launch Step 3 on NASHUA and Step 4 on SCRANTON. Check the [stage targets, agent groups, and fact source](scenarios/README.md) before each launch. If cleanup fails, inspect **Activity** and restore the endpoint snapshot before another run.
+2. For a small lab scenario, click **Launch** on its card. Confirm the endpoint and group. Watch **Activity** for progress or errors; logs are saved in `console-logs/`.
+3. For APT29, select Steps 1–4 on its single card and click **Run selected APT29 stages**. Steps 1–3 start selected; Step 4 starts unchecked because it may reboot SCRANTON. Selected stages run in order and keep separate CALDERA operations and results. If you skip a prerequisite stage, its agent must already be running. Check [stage targets and facts](scenarios/README.md). If a stage or cleanup fails, inspect **Activity** and restore the affected VM snapshot before retrying.
 4. Open **Results** to choose a scenario and a saved run. Filter by tactic, technique, or outcome; open a row to inspect its matched evidence. **Export run report** downloads HTML for the selected run; use the browser's Print command for PDF. **Export CSV** and the Navigator buttons export the displayed findings.
 5. Open **Compare runs** to choose a scenario, then a baseline and later **different CALDERA execution**. This compares the same scenario at two times; recollecting one operation is not a second execution.
 6. Open **Control reports** to inspect the saved Wazuh/S1 source files and export a filtered file list.

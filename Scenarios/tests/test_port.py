@@ -39,6 +39,7 @@ def test_combined_package():
             archive.extractall(base / "transfer")
         transfer = base / "transfer" / "Scenarios"
         run(transfer / "port.py", "verify")
+        run(transfer / "portable" / "tools" / "check_bundle.py")
         manifest = json.loads((transfer / "port-manifest.json").read_text(encoding="utf-8"))
         assert manifest["schema_version"] == 2
         assert manifest["includes_apt29_payloads"]
@@ -46,6 +47,9 @@ def test_combined_package():
         exports = [name for name in manifest["files"]
                    if name.startswith("Scenarios/exports/") and name.endswith(".yaml")]
         assert len(exports) == 9 and all(name.count("/") == 2 for name in exports)
+        assert "Scenarios/portable/adversaries/68961ee9-9be6-4fdc-9783-91e7d42d7aff.yml" in names
+        assert "Scenarios/exports/Shellcode Scenario Lab.yaml" not in names
+        assert not any(name.endswith("a42dfc86-12f0-4f06-b0cf-24830c7f61f4.yml") for name in names)
         sys.path.insert(0, str(HERE))
         import port as port_module
         template = json.loads((HERE / "portable" / "config" / "facts.example.json")
@@ -114,6 +118,23 @@ def test_combined_package():
                                   capture_output=True, text=True)
         assert mismatch.returncode and "DIFFERENT monkey.png" in mismatch.stdout
 
+        # The new profile installs without bundling its separate shellcode ability.
+        small_root = base / "profile-only-caldera"
+        (small_root / "app").mkdir(parents=True)
+        stockpile_hook = small_root / "plugins" / "stockpile" / "hook.py"
+        stockpile_hook.parent.mkdir(parents=True)
+        stockpile_hook.touch()
+        bundle_tool = transfer / "portable" / "tools" / "install_bundle.py"
+        dry = subprocess.run([sys.executable, str(bundle_tool), "--caldera-root", str(small_root),
+                              "--dry-run"], capture_output=True, text=True)
+        assert dry.returncode == 0 and "needs existing ability" in dry.stdout
+        assert not (small_root / "data" / "adversaries").exists()
+        run(bundle_tool, "--caldera-root", small_root)
+        assert (small_root / "data" / "adversaries" /
+                "68961ee9-9be6-4fdc-9783-91e7d42d7aff.yml").is_file()
+        assert not list((small_root / "data" / "abilities").rglob(
+            "a42dfc86-12f0-4f06-b0cf-24830c7f61f4.yml"))
+
         if not source_archive.is_file():
             print("OK: package verified; local EMU ability source unavailable for installer smoke test")
             return
@@ -133,7 +154,7 @@ def test_combined_package():
         run(transfer / "port.py", "install", "--caldera-root", caldera)
         assert not (caldera / "data" / "adversaries").exists(), "dry run copied files"
         run(transfer / "port.py", "install", "--caldera-root", caldera, "--apply")
-        assert len(list((caldera / "data" / "adversaries").glob("*.yml"))) == 9
+        assert len(list((caldera / "data" / "adversaries").glob("*.yml"))) == 10
         assert len(list((caldera / "data" / "abilities").rglob("*.yml"))) == 27
         assert len(list((caldera / "data" / "sources").glob("*.yml"))) == 1
         assert (caldera / "plugins" / "stockpile" / "payloads" / "lab-note.ps1").is_file()
@@ -141,7 +162,7 @@ def test_combined_package():
         assert not (caldera / "plugins" / "emu" / "payloads" / "Modified-SysInternalsSuite.zip").exists()
         assert not (caldera / "plugins" / "emu" / "payloads" / "dmevals.local.pfx").exists()
         run(transfer / "port.py", "install", "--caldera-root", caldera)
-    print(f"OK: package verified; dry run changed nothing; 9 profiles, 27 abilities, {len(expected)} payloads packaged; PFX absent")
+    print(f"OK: package verified; dry run changed nothing; 10 profiles, 27 abilities, {len(expected)} payloads packaged; PFX absent")
 
 
 if __name__ == "__main__":
