@@ -1,6 +1,6 @@
 # Portable APT29 requirements
 
-Use the [scenario porting steps](../README.md#transfer-all-scenarios) to install all ten profiles. This page lists the extra inputs and checks for APT29.
+Use the [scenario porting steps](../README.md#transfer-all-scenarios) to install all nine profiles. This page lists the extra inputs and checks for APT29.
 
 ## Clean-clone handover
 

@@ -11,6 +11,7 @@ The repository includes five small endpoint scenarios and four APT29 stages. Use
 | Understand and port all scenarios | [Scenario porting](Scenarios/README.md) and [APT29 payload requirements](Scenarios/portable/README.md) |
 | Build the isolated APT29 Windows lab | [APT29 lab setup](docs/apt29-isolated-lab-setup.md) |
 | Install the CALDERA server | [CALDERA installation](docs/caldera-installation.md) |
+| Understand CALDERA shellcode support and the lab test | [Shellcode notes](docs/shellcode.md) |
 | Set up Wazuh and Sysmon evidence | [Wazuh installation and event collection](docs/wazuh-installation.md) |
 | Connect Windows agents to the local S1 console | [SentinelOne local lab setup](docs/s1-installation.md) |
 | Configure collection, run the dashboard, and read results | [Automation and dashboard](automation/README.md) |

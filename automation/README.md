@@ -9,7 +9,7 @@ Use `bas.py` to launch the packaged CALDERA lab scenarios, collect Wazuh and Sen
 | `bas.py` | One command entry point. Run `python .\bas.py --help` for all commands. |
 | `config.example.json` | Template for local server addresses, API keys, Wazuh SSH access, and endpoint IDs. Copy to `config.json`; keep that file private. |
 | `collection/` | CALDERA, Wazuh, and S1 collection and ability matching. |
-| `scenarios/` | Launch specifications for six small labs and four APT29 stages. See the [scenario targets and order](scenarios/README.md). |
+| `scenarios/` | Launch specifications for five small labs and four APT29 stages. See the [scenario targets and order](scenarios/README.md). |
 | `reporting/` | Dashboard builder, local web server, and report code. |
 | `dashboard/` | Generated offline dashboard and exports. |
 | `runs/` | Saved operation evidence and scored results, one folder per host. |

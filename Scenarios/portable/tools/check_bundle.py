@@ -9,8 +9,6 @@ STOCKPILE_IDS = {
     "300157e5-f4ad-4569-b533-9d1fa0e74d74",
     "ea713bc4-63f0-491c-9a6f-0b01d560b87e",
 }
-SHELLCODE_ABILITY_ID = "a42dfc86-12f0-4f06-b0cf-24830c7f61f4"
-SHELLCODE_PROFILE_ID = "68961ee9-9be6-4fdc-9783-91e7d42d7aff"
 PARSERS = {
     "0ae51c4e-c546-469d-bdf9-0ace34556391": "host.dir.staged",
     "1fd8b672-e336-49eb-86bc-8731368b451d": "host.file.path",
@@ -32,7 +30,7 @@ def check():
     all_ability_paths = list((ROOT / "abilities").rglob("*.yml"))
     all_profile_paths = list((ROOT / "adversaries").glob("*.yml"))
     assert len(all_ability_paths) == 27 and len({path.stem for path in all_ability_paths}) == 27
-    assert len(all_profile_paths) == 10 and len({path.stem for path in all_profile_paths}) == 10
+    assert len(all_profile_paths) == 9 and len({path.stem for path in all_profile_paths}) == 9
     assert len(apt_ability_ids) == 12 and apt_ability_ids <= {path.stem for path in all_ability_paths}
     assert len(apt_profile_ids) == 4 and apt_profile_ids <= {path.stem for path in all_profile_paths}
     abilities = {}
@@ -77,24 +75,12 @@ def check():
         assert len(profile["atomic_ordering"]) == len(set(profile["atomic_ordering"])), path
         referenced.update(profile["atomic_ordering"])
         profiles.append(profile)
-    assert len(profiles) == 6, len(profiles)
+    assert len(profiles) == 5, len(profiles)
     assert len(abilities) == 15, len(abilities)
     assert "d8dbc446fea6514a712803194b10cb75" not in referenced | set(abilities)
     assert "84ec1290-e830-4ae2-b7b6-16adc609c23d" in referenced & set(abilities)
-    external = STOCKPILE_IDS | {SHELLCODE_ABILITY_ID}
+    external = STOCKPILE_IDS
     assert referenced == set(abilities) | external, sorted(referenced ^ (set(abilities) | external))
-    shellcode = next(profile for profile in profiles if profile["id"] == SHELLCODE_PROFILE_ID)
-    assert shellcode["atomic_ordering"] == [SHELLCODE_ABILITY_ID]
-    export_path = ROOT.parent / "exports" / "Shellcode Scenario Lab.yaml"
-    if export_path.is_file():  # source checkout; excluded from the profile-only transfer ZIP
-        export = yaml.safe_load(export_path.read_text(encoding="utf-8"))
-        assert export["id"] == shellcode["id"] and export["atomic_ordering"] == shellcode["atomic_ordering"]
-        shellcode_ability = export["abilities"][SHELLCODE_ABILITY_ID]
-        assert shellcode_ability["name"].strip() == "Spawn calculator (shellcode)"
-        assert shellcode_ability["technique_id"] == "T1055"
-        assert any("shellcode_amd64" in item and item.get("platform") == "windows"
-                   for item in shellcode_ability["executors"])
-    assert SHELLCODE_ABILITY_ID not in abilities
     assert (ROOT / "required-payloads" / "lab-note.ps1").is_file()
     sources = list((ROOT / "sources").glob("*.yml"))
     assert len(sources) == 1, sources
@@ -105,7 +91,7 @@ def check():
     assert source["rules"] == [] and source["relationships"] == []
     delivery = abilities["72afaf5a-b793-4301-a791-8dff54918e4e"]["platforms"]["windows"]["psh"]["command"]
     assert "#{server}/file/download" in delivery
-    print(f"OK: {len(profiles)} adversaries, {len(abilities)} custom abilities, 1 fact source, 2 Stockpile and 1 external shellcode ability dependencies, payload present")
+    print(f"OK: {len(profiles)} adversaries, {len(abilities)} custom abilities, 1 fact source, 2 Stockpile ability dependencies, payload present")
 
 
 if __name__ == "__main__":

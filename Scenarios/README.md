@@ -1,6 +1,6 @@
 # CALDERA lab scenarios
 
-The port installs all ten profiles together: six small lab scenarios and four APT29 stages. The original adversary exports are in [exports](exports/). APT29 also needs compatible EMU abilities, payloads, and lab facts.
+The port installs nine profiles together: five small lab scenarios and four APT29 stages. The original adversary exports are in [exports](exports/). APT29 also needs compatible EMU abilities, payloads, and lab facts. [Shellcode support](../docs/shellcode.md) was explored separately and is not part of the port.
 
 ## Transfer all scenarios
 
@@ -27,7 +27,7 @@ Expect tag `5.3.0` and a leading space on each plugin line (`+` different commit
 
 Confirm the plugins start without errors. The install dry check also compares all 18 APT29 EMU ability files.
 
-For APT29, create the destination lab's seven facts before installing. Skip this step and omit --facts-file below if installing only the six smaller scenarios.
+For APT29, create the destination lab's seven facts before installing. Skip this step and omit --facts-file below if installing only the five smaller scenarios.
 
 ~~~bash
 ~/caldera/venv/bin/python ~/BASFramework/Scenarios/port.py facts --output ~/apt29-s1-lab-facts.yml
@@ -47,7 +47,7 @@ After it reports "All scenario checks passed", stop CALDERA, apply the install, 
 
 ### Verify the port
 
-1. Confirm all ten profiles appear in CALDERA. Select the new fact source for APT29 operations.
+1. Confirm all nine profiles appear in CALDERA. Select the new fact source for APT29 operations.
 2. Run the payload check, stage any [missing files](portable/README.md#payload-inventory-and-uploader-patch), and rerun it:
 
    ~~~bash
@@ -67,7 +67,7 @@ For an offline transfer, on a computer with Python 3 and PyYAML:
 python .\Scenarios\port.py package --force
 ~~~
 
-Copy Scenarios/dist/caldera-scenarios.zip to the CALDERA server. The ZIP includes the ten profiles, edited uploader, and original-server payload hashes. It excludes passwords, the PFX, and generated agents.
+Copy Scenarios/dist/caldera-scenarios.zip to the CALDERA server. The ZIP includes the nine profiles, edited uploader, and original-server payload hashes. It excludes passwords, the PFX, and generated agents.
 
 ### Install on the new CALDERA server
 
@@ -162,13 +162,9 @@ The script reports `BLOCKED` for leftover scenario artifacts, missing local comm
 - Confirm `C:\BASLab` exists and `C:\BASLab\delivery-test` is absent.
 - Confirm the download ability has a parser that records its output as `host.file.downloaded`. The portable ability includes this parser.
 
-## Shellcode Scenario Lab
+## Shellcode capability
 
-**Profile:** [Shellcode Scenario Lab.yaml](exports/Shellcode%20Scenario%20Lab.yaml)
-
-**What it does:** Runs the existing Windows shellcode_amd64 ability to launch Calculator. The export labels it T1055; Calculator launch alone does not prove injection into another process.
-
-**Before running:** The port ZIP includes only this adversary profile, not the UI export or ability. The destination CALDERA must already have ability a42dfc86-12f0-4f06-b0cf-24830c7f61f4, and the Windows agent must support shellcode_amd64. The dry install prints a notice if the ability file is missing. No extra facts or payload are bundled.
+CALDERA can run Windows shellcode through Sandcat's `shellcode` extension. A minimal return instruction completed in our lab after repairing the Sandcat executor setup; the Calculator examples crashed the test agent. Shellcode was not expanded into a scored scenario, so no shellcode ability or profile is included in this port. See the [setup, fix, and test results](../docs/shellcode.md).
 
 ## Thief-Lab
 

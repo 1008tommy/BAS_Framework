@@ -170,7 +170,13 @@ def run_one(client, spec, group, host, config):
     timeout = int(spec.get("operation_timeout_seconds", config.get("operation_timeout_seconds", 600)))
     op, state = wait_for_operation(client, operation_id, timeout)
     print(f"[{spec['scenario']}] operation {operation_id} fully closed in state {state}", flush=True)
-    ok, cleanup, failed = cleanup_status(client.operation_links(operation_id))
+    links = client.operation_links(operation_id)
+    if not links:
+        raise ValueError(f"Operation {operation_id} finished without executing any ability; no control result can be scored. Check agent executors and ability requirements.")
+    incomplete = [link for link in links if not link.get("cleanup") and not link.get("finish")]
+    if incomplete:
+        raise ValueError(f"Operation {operation_id} closed with {len(incomplete)} unfinished ability link(s); no per-ability result can be scored. Check the endpoint agent log and CALDERA link status.")
+    ok, cleanup, failed = cleanup_status(links)
     if not ok:
         print(f"[{spec['scenario']}] CLEANUP FAILED on {len(failed)} link(s); "
               f"revert {host} to its snapshot before the next scenario", flush=True)

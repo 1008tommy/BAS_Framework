@@ -41,8 +41,7 @@ def run(script, *args):
 
 def files_for_package(include_payloads):
     selected = [HERE / "port.py", HERE / "README.md", HERE / "endpoint" / "prepare-windows-lab.ps1"]
-    selected += sorted(path for path in (HERE / "exports").glob("*.yaml")
-                       if path.name != "Shellcode Scenario Lab.yaml")
+    selected += sorted((HERE / "exports").glob("*.yaml"))
     selected.append(PORTABLE / "required-payloads" / "lab-note.ps1")
     if include_payloads:
         selected += sorted(PAYLOAD_DIR.iterdir())
@@ -93,7 +92,7 @@ def package(output, include_payloads, force=False):
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
-    print(f"Packaged 10 adversary profiles and 27 custom abilities: {output}")
+    print(f"Packaged 9 adversary profiles and 27 custom abilities: {output}")
     if include_payloads:
         payload_count = len(json.loads((CONFIG / "portable-payloads.json").read_text(encoding="utf-8"))["payloads"])
         print(f"Included {payload_count} edited APT29 payload; the other required payloads must be provisioned on CALDERA.")

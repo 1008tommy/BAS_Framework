@@ -37,6 +37,30 @@ class RunnerFlowTests(unittest.TestCase):
                                            "day-1-lateral-movement", "NASHUA")
             self.assertEqual(launch.call_args.args[2:4], ("day-1-lateral-movement", "NASHUA"))
 
+    def test_empty_operation_cannot_be_scored(self):
+        spec = run_scenario.load_spec(run_scenario.HERE / "scenarios" / "discovery.json")
+        client = Mock()
+        client.adversary.return_value = {"name": spec["name"]}
+        client.planner_id.return_value = "planner-id"
+        client.create_operation.return_value = {"id": "empty-id", "source": {"id": "source-id"}}
+        client.operation_links.return_value = []
+        with patch.object(run_scenario, "resolve_source", return_value="source-id"), \
+             patch.object(run_scenario, "wait_for_operation", return_value=({}, "finished")):
+            with self.assertRaisesRegex(ValueError, "finished without executing any ability"):
+                run_scenario.run_one(client, spec, "red", "SCRANTON", {})
+
+    def test_unfinished_link_cannot_be_scored(self):
+        spec = run_scenario.load_spec(run_scenario.HERE / "scenarios" / "discovery.json")
+        client = Mock()
+        client.adversary.return_value = {"name": spec["name"]}
+        client.planner_id.return_value = "planner-id"
+        client.create_operation.return_value = {"id": "unfinished-id", "source": {"id": "source-id"}}
+        client.operation_links.return_value = [{"id": "link-id", "status": -3, "finish": None}]
+        with patch.object(run_scenario, "resolve_source", return_value="source-id"), \
+             patch.object(run_scenario, "wait_for_operation", return_value=({}, "finished")):
+            with self.assertRaisesRegex(ValueError, "unfinished ability link"):
+                run_scenario.run_one(client, spec, "red", "SCRANTON", {})
+
     def test_fact_validation_does_not_log_private_values(self):
         spec = {"scenario": "apt29-s1-step-2", "source_name": "APT29 S1 Lab Facts",
                 "required_fact_traits": ["pivot.auth.password"]}
@@ -55,7 +79,7 @@ class RunnerFlowTests(unittest.TestCase):
         client.adversary.return_value = {"name": spec["name"]}
         client.planner_id.return_value = "planner-id"
         client.create_operation.return_value = {"id": "operation-id", "source": {"id": "source-id"}}
-        client.operation_links.return_value = []
+        client.operation_links.return_value = [{"id": "link-id", "status": 0, "finish": "2026-12-24T10:00:00Z"}]
         with patch.object(run_scenario, "resolve_source", return_value="source-id") as source, \
              patch.object(run_scenario, "wait_for_operation", return_value=({}, "finished")) as wait:
             run_scenario.run_one(client, spec, "rtlo_group", "SCRANTON",

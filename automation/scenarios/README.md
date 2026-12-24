@@ -2,7 +2,7 @@
 
 Each JSON file connects a CALDERA adversary to **Run a scenario**. Start the live dashboard with `python bas.py serve-dashboard`. Small labs launch individually; the APT29 card lets you select Steps 1–4. Every stage checks its selected agent and cleanup and keeps a separate CALDERA operation and results.
 
-The six small lab scenarios use `windows_host` and `caldera_group` from `config.json`. The APT29 specs use these targets:
+The five small lab scenarios use `windows_host` and `caldera_group` from `config.json`. The APT29 specs use these targets:
 
 | Stage | Target | Agent group |
 | --- | --- | --- |
@@ -10,8 +10,6 @@ The six small lab scenarios use `windows_host` and `caldera_group` from `config.
 | 2 | SCRANTON | `rtlo_group` |
 | 3 | NASHUA | `day-1-lateral-movement` |
 | 4 | SCRANTON | `rtlo_group` |
-
-Shellcode Scenario Lab references an existing CALDERA shellcode_amd64 ability (a42dfc86-12f0-4f06-b0cf-24830c7f61f4). The port includes its profile, not the ability. Check the Windows agent supports the executor.
 
 Before APT29, [install and verify the portable profiles, payloads, and lab fact source](../../Scenarios/README.md). Add both hosts to `wazuh_agent_ids` in `config.json`. The port creates a fact source named `APT29 S1 Lab Facts`; if your existing source has another name, set `apt29_source_name` in `config.json`. The runner checks each stage's required fact traits before launch and does not print their values.
 
