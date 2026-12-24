@@ -82,7 +82,7 @@ unzip ~/caldera-scenarios.zip -d ~/bas-transfer
 
 - **EMU ability hash mismatch:** The EMU plugin may be a different version. Check its revision and inspect the changed ability before updating the port or claiming equivalence.
 - **Payload DIFFERENT:** The file differs from the original server's SHA-256 hash. An EMU update or different payload build may explain it; check the file's source and contents before using it. Do not change the reference hash just to pass the check.
-- **Missing payload:** See the [APT29 inventory](portable/README.md#payload-inventory-and-uploader-patch). The port supplies only the edited upload.ps1; build agents and create the lab certificate for this destination.
+- **Missing payload:** See the [APT29 inventory](portable/README.md#payload-inventory-and-uploader-patch). The port supplies the edited upload.ps1 and stages the Step 1 `.scr` from an existing Windows Sandcat binary; build that binary and create the lab certificate for this destination.
 - **Existing uploader or profile conflict:** The installer refuses unrecognized files. Inspect the difference. Use --upgrade on both install commands only for a known older bundle.
 - **EMU startup or pyminizip error:** Follow the [CALDERA startup troubleshooting](../docs/caldera-installation.md#caldera-startup-troubleshooting), then rerun the dry check.
 

@@ -9,8 +9,8 @@ A clean clone provides the four APT29 profiles, 12 custom abilities, the edited 
 | Input | Action |
 | --- | --- |
 | Lab facts | Create them with port.py facts; select the resulting source for each operation. |
-| Other payloads | Stage the seven files listed below if EMU or Sandcat did not supply them. |
-| Agents | Build or stage the Sandcat agents for the destination CALDERA address. |
+| Other payloads | Check the seven files below; stage any that EMU or Sandcat did not supply. |
+| Agents | Build or stage `sandcat.go-windows` for this server. The installer copies it to the Step 1 `.scr` path when missing. |
 | Certificate | Create a synthetic lab dmevals.local.pfx; keep its private key out of Git. |
 
 Private facts, the PFX, and generated agents are excluded from the port.
@@ -21,7 +21,7 @@ Run the four stages on VM1, VM1, VM2, then VM1. Their [exports](../exports/) rec
 
 ### Payload inventory and uploader patch
 
-The installer supplies only the edited upload.ps1. The [payload manifest](config/payload-requirements.json) lists the exact server paths and abilities using each file.
+The installer supplies the edited upload.ps1 and copies an existing Windows x64 Sandcat binary to the Step 1 `.scr` path when that path is missing. It never overwrites an existing `.scr`. The [payload manifest](config/payload-requirements.json) lists the exact server paths and abilities using each file.
 
 | Payload | Destination action |
 | --- | --- |
@@ -30,7 +30,7 @@ The installer supplies only the edited upload.ps1. The [payload manifest](config
 | Modified-SysInternalsSuite.zip | Stage the ZIP used by the original lab. |
 | monkey.png | Use the compatible EMU file. |
 | rar.exe | Supply the required executable under its license. |
-| apt29-lab-sandcat.scr | Build or stage for the destination server. |
+| apt29-lab-sandcat.scr | Installer copies this from the destination's `sandcat.go-windows` when available; otherwise build or stage it. |
 | sandcat.go-windows | Build or stage for the destination server. |
 | dmevals.local.pfx | Create a synthetic lab certificate and private key. Step 2's private-key extraction ability imports it. |
 
@@ -65,7 +65,7 @@ Check the VM2 session ID with query user. Pass --facts-file ~/apt29-s1-lab-facts
 ### Troubleshooting
 
 - **DIFFERENT:** The payload may come from an updated EMU plugin or another build. Check its hash, plugin revision, and provenance before changing the pinned reference or claiming the payload is equivalent.
-- **Missing or empty:** Stage the file at the path in the payload manifest; rebuild the agents and create the certificate for this lab.
+- **Missing or empty:** Stage the file at the path in the payload manifest; rebuild the agents and create the certificate for this lab. If `apt29-lab-sandcat.scr` is missing, ensure `sandcat.go-windows` is a Windows x64 executable and rerun the installer dry check and `--apply` while CALDERA is stopped.
 - **Uploader conflict:** Compare the installed uploader with the tested version. The installer will not overwrite an unknown script.
 - **EMU ability hash mismatch:** Compare the destination EMU revision and changed ability with the pinned definitions. Run the installer dry check again after resolving it.
 

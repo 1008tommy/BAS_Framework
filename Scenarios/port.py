@@ -237,6 +237,52 @@ def payloads(root, write_reference=None, reference=None):
     print("Generated Sandcat agents and the lab PFX are checked for presence, not hash equality.")
 
 
+def is_windows_x64_executable(path):
+    """Check the PE header before reusing a generated Sandcat binary."""
+    with path.open("rb") as stream:
+        dos = stream.read(64)
+        if len(dos) < 64 or dos[:2] != b"MZ":
+            return False
+        pe_offset = int.from_bytes(dos[0x3c:0x40], "little")
+        if not 64 <= pe_offset <= 16 * 1024 * 1024:
+            return False
+        stream.seek(pe_offset)
+        header = stream.read(26)
+    return (len(header) == 26 and header[:4] == b"PE\0\0"
+            and header[4:6] == b"\x64\x86" and header[24:26] == b"\x0b\x02")
+
+
+def stage_sandcat_copy(root, apply):
+    """Stage Step 1's renamed agent from this server's existing Windows agent."""
+    source = apt29.checked_path(root, "plugins/sandcat/payloads/sandcat.go-windows")
+    destination = apt29.checked_path(root, "plugins/emu/payloads/apt29-lab-sandcat.scr")
+    if source.is_symlink() or destination.is_symlink():
+        raise ValueError("Sandcat payload path is a symbolic link")
+    if destination.exists() and not destination.is_file():
+        raise ValueError(f"Renamed Sandcat destination is not a file: {destination}")
+    if not source.is_file():
+        print("Sandcat Windows binary is missing; build or stage it before APT29 Step 1")
+        return "missing"
+    if not is_windows_x64_executable(source):
+        raise ValueError(f"Sandcat source is not a Windows x64 PE executable: {source}")
+    expected_hash = apt29.file_sha256(source)
+    if destination.exists():
+        if apt29.file_sha256(destination) == expected_hash:
+            print("Renamed Sandcat payload already matches the destination server's agent")
+            return "present"
+        print("Renamed Sandcat payload differs from the current agent; left unchanged for review")
+        return "different"
+    print("Renamed Sandcat payload: copy from this server's Windows agent" + ("" if apply else " (dry run)"))
+    if apply:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with source.open("rb") as origin, destination.open("xb") as target:
+            shutil.copyfileobj(origin, target)
+        if apt29.file_sha256(destination) != expected_hash:
+            destination.unlink()
+            raise ValueError("Copied Sandcat payload failed verification")
+    return "copy"
+
+
 def install(root, apply, facts_file, upgrade, definitions_only=False):
     manifest = verify() if (HERE / MANIFEST).is_file() else None
     include_payloads = (manifest["includes_apt29_payloads"] if manifest else True) and not definitions_only
@@ -253,6 +299,7 @@ def install(root, apply, facts_file, upgrade, definitions_only=False):
     run(TOOLS / "install_definitions.py", "--caldera-root", root)
     if include_payloads:
         run(TOOLS / "install_uploader.py", "install-files", "--caldera-root", root, "--source-dir", PAYLOAD_DIR)
+        stage_sandcat_copy(root, False)
     else:
         print("APT29 payload checks skipped in definitions-only mode.")
     fact_transfer(root, fact_source, False)
@@ -263,6 +310,7 @@ def install(root, apply, facts_file, upgrade, definitions_only=False):
     run(TOOLS / "install_definitions.py", "--caldera-root", root, "--apply")
     if include_payloads:
         run(TOOLS / "install_uploader.py", "install-files", "--caldera-root", root, "--source-dir", PAYLOAD_DIR, "--apply")
+        stage_sandcat_copy(root, True)
     fact_transfer(root, fact_source, True)
     print("Installation complete. Restart CALDERA; select the correct fact source and endpoint group for each operation.")
     print("Check APT29 payloads with 'port.py payloads' and install a lab fact source before running all stages.")

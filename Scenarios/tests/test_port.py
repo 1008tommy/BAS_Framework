@@ -57,6 +57,28 @@ def test_combined_package():
         facts = port_module.make_fact_document(values)
         assert len(facts["facts"]) == 7 and all(item["score"] == 1 for item in facts["facts"])
 
+        # The destination's generated Sandcat binary can fill Step 1's
+        # renamed payload without placing that binary in the package.
+        sandcat_root = base / "sandcat-check"
+        agent = sandcat_root / "plugins" / "sandcat" / "payloads" / "sandcat.go-windows"
+        renamed = sandcat_root / "plugins" / "emu" / "payloads" / "apt29-lab-sandcat.scr"
+        agent.parent.mkdir(parents=True)
+        binary = bytearray(0x80 + 26)
+        binary[:2] = b"MZ"
+        binary[0x3c:0x40] = (0x80).to_bytes(4, "little")
+        binary[0x80:0x84] = b"PE\0\0"
+        binary[0x84:0x86] = (0x8664).to_bytes(2, "little")
+        binary[0x98:0x9a] = (0x20b).to_bytes(2, "little")
+        agent.write_bytes(binary)
+        assert port_module.stage_sandcat_copy(sandcat_root, False) == "copy"
+        assert not renamed.exists(), "dry run staged an agent"
+        assert port_module.stage_sandcat_copy(sandcat_root, True) == "copy"
+        assert renamed.read_bytes() == agent.read_bytes()
+        assert port_module.stage_sandcat_copy(sandcat_root, True) == "present"
+        renamed.write_bytes(b"existing lab agent")
+        assert port_module.stage_sandcat_copy(sandcat_root, True) == "different"
+        assert renamed.read_bytes() == b"existing lab agent"
+
         # Reproduce the exact clean EMU uploader observed on the new Ubuntu VM.
         # The installer must accept it, preserve a backup, and install the
         # pinned uploader without accepting an arbitrary existing script.
