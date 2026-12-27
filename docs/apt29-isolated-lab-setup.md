@@ -140,6 +140,8 @@ On the Wazuh manager, run `sudo grep -F '<marker>' /var/ossec/logs/archives/arch
 
 ### Trust S1 and install its Windows agents
 
+On a new Windows VM, complete the [S1 name-resolution check](s1-installation.md#new-vm-connect-to-the-s1-console) before transferring the certificate.
+
 On the S1 server, record the management certificate hash:
 
 ```bash
@@ -163,7 +165,7 @@ Import-Certificate -FilePath C:\Users\Public\s1-management.crt -CertStoreLocatio
 (Invoke-WebRequest 'https://s1.apt29.test' -UseBasicParsing).StatusCode
 ```
 
-In the local S1 console, obtain the Windows package from **Packages** and the current **Site Token** for the intended site. Copy the package to each isolated guest, run it as Administrator, and provide that Site Token. In the console, verify both agents are **online** under that site and **Detect** policy. On each endpoint, run the installed control tool and confirm the agent is loaded:
+Follow the [S1 Windows agent installation steps](s1-installation.md#install-and-check-the-windows-agent) on each guest. In the console, verify both agents are **online** under the intended site and **Detect** policy. On each endpoint, run the installed control tool and confirm the agent is loaded:
 
 ```powershell
 $ctl = Get-ChildItem "$env:ProgramFiles\SentinelOne" -Recurse -Filter SentinelCtl.exe -File |

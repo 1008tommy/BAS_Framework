@@ -2,6 +2,30 @@
 
 This guide connects Windows endpoints and the collector PC to the **supplied local S1 management console**. It does not install the management console VM itself; obtain that VM/package and site credentials from the lab administrator. The example console is `https://s1.apt29.test` (`10.77.29.12`).
 
+## New VM: connect to the S1 console
+
+On the Windows VM, test the console by IP and name:
+
+```powershell
+Test-NetConnection 10.77.29.12 -Port 443
+Test-NetConnection s1.apt29.test -Port 443
+```
+
+If the IP test succeeds but the name does not resolve, open **Administrator PowerShell** and edit the hosts file:
+
+```powershell
+notepad C:\Windows\System32\drivers\etc\hosts
+```
+
+Add `10.77.29.12 s1.apt29.test` on its own line, save, then retest:
+
+```powershell
+ipconfig /flushdns
+Test-NetConnection s1.apt29.test -Port 443
+```
+
+Expect `RemoteAddress: 10.77.29.12` and `TcpTestSucceeded: True`. If the IP test fails too, check the S1 VM's address, service, and lab network before installing the agent.
+
 ## SentinelOne certificate on Windows endpoints
 
 After a VM snapshot restore, confirm DNS and certificate trust **before** installing the agent. On the S1 server, record the management certificate hash:
@@ -32,9 +56,31 @@ If the certificate has a different issuer, import its verified issuing root CA i
 
 ## Install and check the Windows agent
 
-1. In the local S1 console, obtain the Windows package from **Packages** and the **Site Token** for the intended site. Copy the package to each isolated Windows VM, run it as Administrator, and provide that Site Token. The **S1 API token** is for collection, not agent installation.
-2. In the console, confirm the current agent UUID is **online** under the intended site and **Detect** policy. An older offline entry with the same hostname may remain after a restore or reinstall; use UUID and last active time to identify the current agent.
-3. On each endpoint, check the installed agent:
+1. In the local S1 console, select **Default site → Sentinels → Site Info** and copy its **Site Token**. Get the matching Windows x64 agent from **Packages**. Extract `SentinelOneInstaller.exe` from the `SentinelOneInstaller_x64` archive and copy the EXE into the Windows VM's Downloads folder. The **S1 API token** is for collection, not agent installation.
+
+2. After the HTTPS certificate check above succeeds, open **PowerShell as Administrator** on the Windows VM. Find and confirm the installer path:
+
+   ```powershell
+   $installer = Get-ChildItem "$env:USERPROFILE\Downloads" -File |
+     Where-Object Name -Match '^Sentinel.*Installer.*\.exe$' |
+     Sort-Object LastWriteTime -Descending |
+     Select-Object -First 1
+   $installer.FullName
+   ```
+
+   If the path is the expected EXE, run the same token command used in this lab:
+
+   ```powershell
+   $siteToken = Read-Host 'Paste S1 Site Token'
+   & $installer.FullName -t $siteToken
+   $LASTEXITCODE
+   Remove-Variable siteToken
+   ```
+
+   Do not include the token in screenshots or Git. Windows Agent 25.2 requires the `-t` argument for the EXE; see the [installer change notice](https://status.n-able.com/2026/05/13/sentinelone-windows-agent-installer-update-installation-method-change/).
+
+3. In the console, confirm the current agent UUID is **online** under the intended site and **Detect** policy. An older offline entry with the same hostname may remain after a restore or reinstall; use UUID and last active time to identify the current agent.
+4. On the endpoint, check the installed agent:
 
    ```powershell
    $ctl = Get-ChildItem "$env:ProgramFiles\SentinelOne" -Recurse -Filter SentinelCtl.exe -File |
