@@ -2,7 +2,7 @@
 
 This project runs ATT&CK-mapped lab scenarios through CALDERA, collects execution evidence and Wazuh/SentinelOne records, and produces a per-ability detection comparison in CSV, JSON, and a local dashboard. The comparison distinguishes alerts from process visibility and marks incomplete evidence as **not assessable**. Prevention is not scored from CALDERA exit status alone.
 
-The repository includes five small endpoint scenarios and four APT29 stages. Use the scenario port to install their definitions on CALDERA; a new APT29 lab also needs its own facts, generated agents, and [additional payloads](Scenarios/portable/README.md).
+The repository includes six small endpoint scenarios and four APT29 stages. Use the scenario port to install their definitions on CALDERA; a new APT29 lab also needs its own facts, generated agents, and [additional payloads](Scenarios/portable/README.md).
 
 ## Where to start
 

@@ -2,7 +2,7 @@
 
 Each JSON file connects a CALDERA adversary to **Run a scenario**. Start the live dashboard with `python bas.py serve-dashboard`. Small labs launch individually; the APT29 card lets you select Steps 1–4. Every stage checks its selected agent and cleanup and keeps a separate CALDERA operation and results.
 
-The five small lab scenarios use `windows_host` and `caldera_group` from `config.json`. The APT29 specs use these targets:
+The six small lab scenarios use `windows_host` and `caldera_group` from `config.json`. The APT29 specs use these targets:
 
 | Stage | Target | Agent group |
 | --- | --- | --- |

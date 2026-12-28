@@ -63,7 +63,7 @@ To keep CALDERA running after disconnecting, install `tmux` with `sudo apt insta
 
 ## Install the scenario bundle
 
-Follow the [Git-clone porting steps](../Scenarios/README.md#install-from-a-git-clone) for the five small labs and four APT29 stages. Run the install dry check first, stop CALDERA with **Ctrl+C**, repeat it with `--apply`, then restart CALDERA. APT29 also requires [payloads and private facts](../Scenarios/portable/README.md); use the [APT29 endpoint guide](apt29-isolated-lab-setup.md) for the Windows VMs.
+Follow the [Git-clone porting steps](../Scenarios/README.md#install-from-a-git-clone) for the six small labs and four APT29 stages. Run the install dry check first, stop CALDERA with **Ctrl+C**, repeat it with `--apply`, then restart CALDERA. APT29 also requires [payloads and private facts](../Scenarios/portable/README.md); use the [APT29 endpoint guide](apt29-isolated-lab-setup.md) for the Windows VMs.
 
 ## CALDERA startup troubleshooting
 
