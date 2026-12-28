@@ -118,6 +118,98 @@ class CorrelationTests(unittest.TestCase):
         self.assertEqual(result["results"][0]["s1_assessment"], "s1_specific_indicator_observed")
         self.assertEqual(result["results"][0]["matched_specific_indicators"], ["Service Create"])
 
+    def tagged_step(self, tested="T1055.003", indicator="Process Injection", description=None, threats=(), **fields):
+        """The first step's S1 result when one indicator is linked to its process."""
+        self.report["steps"]["agent-a"]["steps"][0]["attack"] = {"technique_id": tested}
+        self.explore["events"] = [
+            {"threat_id": "threat-a", "matched_time_utc": "2026-12-12T18:47:30Z",
+             "event": {"id": "process", "eventType": "Process Creation", "processName": "PsExec64.exe",
+                       "pid": 9220, "processUniqueKey": "proc-a"}},
+            {"threat_id": "threat-a", "matched_time_utc": "2026-12-12T18:47:31Z",
+             "event": {"id": "indicator", "eventType": "Behavioral Indicators", "processUniqueKey": "proc-a",
+                       "indicatorName": indicator, "indicatorDescription": description, **fields}},
+        ]
+        self.explore["event_count"] = 2
+        return correlate(self.report, [], self.explore, threats)["results"][0]
+
+    @staticmethod
+    def threat(description="Process Injection", threat_id="threat-a", **technique):
+        return {"id": threat_id, "indicators": [{"description": description, "tactics": [
+            {"name": "Defense Evasion", "source": "MITRE", "techniques": [technique]}]}]}
+
+    def test_named_technique_is_specific_by_the_same_rule_as_wazuh(self):
+        for tested, match, outcome in (("T1055.003", "exact", "specific_detection"),
+                                       ("T1055", "related", "specific_detection"),
+                                       ("T1055.012", "different", "generic_detection"),
+                                       ("T1003", "different", "generic_detection"),
+                                       (None, "different", "generic_detection")):
+            with self.subTest(tested=tested):
+                row = self.tagged_step(tested, threats=[self.threat(name="T1055.003: Thread Hijacking")])
+                self.assertEqual((row["technique_match"], row["s1_outcome"]), (match, outcome))
+                self.assertEqual(row["indicator_techniques"], ["T1055.003"])
+                self.assertEqual(row["technique_indicator_event_ids"],
+                                 ["indicator"] if outcome == "specific_detection" else [])
+        row = self.tagged_step("T1055", threats=[self.threat(name="T1055.003")])
+        self.assertEqual(row["s1_assessment"], "s1_technique_indicator_observed")
+
+    def test_technique_is_read_from_the_link_or_the_events_own_tag(self):
+        link = "https://attack.mitre.org/techniques/T1055/003/"
+        self.assertEqual(self.tagged_step(threats=[self.threat(name="Thread Hijacking", link=link)])["technique_match"], "exact")
+        tagged = "A thread was hijacked. MITRE: Defense Evasion {T1055.003}"
+        self.assertEqual(self.tagged_step(description=tagged)["technique_match"], "exact")
+        # the threat record can carry the description where the event has a short name
+        named = self.threat("A thread was  hijacked", name="T1055.003")
+        self.assertEqual(self.tagged_step(description="a thread was hijacked.", threats=[named])["technique_match"], "exact")
+
+    def test_technique_on_the_threat_alone_never_scores_a_step(self):
+        for threats in ([self.threat("Another indicator", name="T1055.003")],     # not the linked indicator
+                        [self.threat(threat_id="threat-b", name="T1055.003")],    # another threat's indicator
+                        [self.threat("", name="T1055.003")]):                     # no wording to compare
+            with self.subTest(threats=threats):
+                row = self.tagged_step(threats=threats)
+                self.assertEqual((row["s1_assessment"], row["indicator_techniques"], row["technique_match"]),
+                                 ("s1_specific_indicator_observed", [], "none"))
+
+    def test_other_steps_get_nothing_from_a_tagged_indicator(self):
+        self.report["steps"]["agent-a"]["steps"][1]["attack"] = {"technique_id": "T1055.003"}
+        self.tagged_step(threats=[self.threat(name="T1055.003")])
+        second = correlate(self.report, [], self.explore, [self.threat(name="T1055.003")])["results"][1]
+        self.assertEqual((second["s1_outcome"], second["indicator_techniques"]), ("not_assessable", []))
+
+    def test_generic_memory_indicator_stays_generic_even_when_tagged(self):
+        name = "Remote Memory Allocation"
+        row = self.tagged_step(indicator=name, threats=[self.threat(name, name="T1055.003")])
+        self.assertEqual((row["s1_outcome"], row["technique_match"]), ("telemetry_only", "none"))
+
+    def test_technique_id_in_a_name_the_step_chose_is_not_a_tag(self):
+        for description in ("T1055.003", "service {T1055.003}", "Task T1055.003 created"):
+            row = self.tagged_step(indicator="Service Create", description=description)
+            self.assertEqual(row["indicator_techniques"], [])
+
+    def test_unexpected_threat_record_keeps_the_step_generic(self):
+        odd = [{"id": "threat-a"}, {"id": "threat-a", "indicators": None}, {"id": "threat-a", "indicators": ["text"]},
+               {"id": "threat-a", "indicators": [{"description": "Process Injection", "tactics": "T1055.003"}]},
+               {"id": "threat-a", "indicators": [{"description": None, "tactics": [{"techniques": ["T1055.003", {"name": None}]}]}]}]
+        for threat in odd:
+            with self.subTest(threat=threat):
+                self.assertEqual(self.tagged_step(threats=[threat])["s1_assessment"], "s1_specific_indicator_observed")
+
+    def test_saved_threats_from_both_lists_are_used(self):
+        self.tagged_step()
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            for name, content in (("caldera-report.json", self.report), ("s1-explore-events.json", self.explore)):
+                (run / name).write_text(json.dumps(content), encoding="utf-8")
+            for key in ("threats", "threats_outside_window"):
+                (run / "s1-threats.json").write_text(json.dumps({
+                    "threat_count": 0, "threats": [], key: [self.threat(name="T1055.003")]}), encoding="utf-8")
+                write_results(run)
+                saved = json.loads((run / "s1-ability-correlation.json").read_text(encoding="utf-8"))
+                self.assertEqual(saved["results"][0]["s1_outcome"], "specific_detection")
+            with (run / "s1-ability-correlation.csv").open(newline="", encoding="utf-8-sig") as handle:
+                row = next(csv.DictReader(handle))
+            self.assertEqual((row["indicator_techniques"], row["technique_match"]), ("T1055.003", "exact"))
+
     def test_empty_or_partial_explore_is_not_assessable(self):
         result = correlate(self.report, [], self.explore)
         self.assertTrue(all(row["s1_assessment"] == "not_assessable" for row in result["results"]))
@@ -268,6 +360,7 @@ class MergeResultsTests(unittest.TestCase):
                  "best_command_similarity": 0.94,
                  "matched_specific_indicators": ["Service Create"],
                  "matched_specific_indicator_event_ids": ["indicator-1"],
+                 "indicator_techniques": ["T1055.003"], "technique_match": "different",
                  "matched_events": [{"event_id": "process-1"}, {"event_id": "indicator-1"}]},
             ],
         }
@@ -302,6 +395,7 @@ class MergeResultsTests(unittest.TestCase):
         self.assertEqual(rows[0]["s1_command_evidence_status"], "matched")
         self.assertEqual(rows[0]["s1_matched_command_process_event_ids"], "process-1")
         self.assertEqual(rows[0]["s1_best_command_similarity"], "0.94")
+        self.assertEqual((rows[0]["s1_indicator_techniques"], rows[0]["s1_technique_match"]), ("T1055.003", "different"))
         self.assertEqual(rows[1]["s1_assessment"], "not_assessable")
         self.assertEqual(rows[1]["wazuh_outcome"], "telemetry_only")
         self.assertEqual(rows[1]["s1_outcome"], "not_assessable")
@@ -375,7 +469,9 @@ class S1CollectionTests(unittest.TestCase):
         with patch.object(collect_s1, "get_pages", side_effect=pages):
             collect_s1.collect_window(self.folder, "https://s1.test", "fake-token",
                                       "NASHUA", self.start, self.end, operation_id="operation-3")
-        self.assertEqual(json.loads((self.folder / "s1-threats.json").read_text())["threat_count"], 0)
+        threats = json.loads((self.folder / "s1-threats.json").read_text())
+        self.assertEqual((threats["threat_count"], threats["threats"]), (0, []))
+        self.assertEqual(threats["threats_outside_window"], [threat])   # the full record, with S1's techniques
         saved = json.loads((self.folder / "s1-threat-events.json").read_text())["threats_scanned"][0]
         self.assertEqual((saved["id"], saved["name"], saved["classification"], saved["confidence"]),
                          ("77", "agent.exe", "Malware", "malicious"))

@@ -16,8 +16,10 @@ from pathlib import Path
 
 if __package__:
     from . import s1_outcome, wazuh_outcome
+    from .match_results import technique_match_kind
 else:
     from __init__ import s1_outcome, wazuh_outcome
+    from match_results import technique_match_kind
 
 
 FILE_RE = re.compile(r"(?<![\w.*])([a-z0-9_.-]+\.(?:exe|dll|ps1|scr|bat|cmd|vbs|js|py|zip|docx?|png|jpg))\b", re.I)
@@ -29,7 +31,10 @@ GENERIC_WORDS = {
     "apt29lab", "http", "https", "localhost", "noprofile", "noninteractive",
     "erroractionpreference", "start-process", "write-output", "test-path",
 }
+# S1 links these to nearly every PowerShell step, so they never count as a detection, tagged or not.
 GENERIC_INDICATORS = {"remote memory allocation", "remote memory free"}
+TECHNIQUE_RE = re.compile(r"\bT\d{4}(?:\.\d{3})?\b")
+TECHNIQUE_LINK_RE = re.compile(r"techniques/(T\d{4})(?:/(\d{3}))?")
 INDIRECT_LINEAGE_GRACE_SECONDS = 10
 
 
@@ -123,6 +128,8 @@ def steps_for_host(report, links, host):
                 "link_id": link_id,
                 "ability_id": step.get("ability_id") or (link.get("ability") or {}).get("ability_id"),
                 "ability_name": step.get("name") or (link.get("ability") or {}).get("name"),
+                "technique_id": ((step.get("attack") or {}).get("technique_id")
+                                 or (link.get("ability") or {}).get("technique_id")),
                 "caldera_status": step.get("status"),
                 "caldera_start_utc": start.isoformat(),
                 "caldera_end_utc": end.isoformat(),
@@ -157,6 +164,40 @@ def indicator_name(event):
     return None
 
 
+def indicator_text(value):
+    """An indicator's wording without its ATT&CK tag, so the two S1 exports can be compared."""
+    return re.sub(r"\s+", " ", str(value or "").partition("MITRE")[0]).strip(" .").casefold()
+
+
+def event_techniques(event):
+    """Techniques in an indicator event's own text, such as "... MITRE: Credential Access {T1003.001}".
+
+    Only that form counts. A service or task that a step creates can have a technique ID in its name."""
+    found = set()
+    for field in ("indicatorDescription", "indicatorMetadata"):
+        tag = str(event.get(field) or "").partition("MITRE")[2]
+        found.update(re.findall(r"\{(" + TECHNIQUE_RE.pattern + r")\}", tag))
+    return found
+
+
+def threat_techniques(threat):
+    """{indicator wording: techniques} from one full S1 threat record; parts with another shape are skipped."""
+    def items(parent, key):
+        value = parent.get(key)
+        return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+    named = defaultdict(set)
+    for indicator in items(threat, "indicators"):
+        for tactic in items(indicator, "tactics"):
+            for technique in items(tactic, "techniques"):
+                name = TECHNIQUE_RE.search(str(technique.get("name") or ""))
+                link = TECHNIQUE_LINK_RE.search(str(technique.get("link") or ""))
+                if name or link:
+                    named[indicator_text(indicator.get("description"))].add(
+                        name.group() if name else ".".join(filter(None, link.groups())))
+    return dict(named)
+
+
 def process_key(threat_id, event):
     unique = event.get("processUniqueKey")
     return (str(threat_id), str(unique)) if unique and str(unique) != "0" else None
@@ -172,7 +213,9 @@ def process_creation(event):
     return "process creation" in event_type or "process start" in event_type
 
 
-def correlate(report, links, explore):
+def correlate(report, links, explore, threats=()):
+    """Link S1 events to steps. threats are the full threat records, which say what S1 calls each indicator."""
+    named = {str(threat.get("id")): threat_techniques(threat) for threat in threats}
     host = explore.get("windows_host")
     if not host:
         raise ValueError("S1 Explore export has no windows_host")
@@ -208,6 +251,7 @@ def correlate(report, links, explore):
         if explore.get("window_end") and when > timestamp(explore["window_end"]):
             continue
         threat_id = item.get("threat_id") or event.get("tid") or ""
+        wordings = {indicator_text(event.get(field)) for field in ("indicatorName", "indicatorDescription")} - {""}
         text = event_text(event)
         event_files = files(text)
         event_words = words(text)
@@ -238,6 +282,10 @@ def correlate(report, links, explore):
             "process_name": str(event.get("processName") or event.get("processDisplayName") or ""),
             "event_type": str(event.get("eventType") or ""),
             "indicator": indicator_name(event),
+            # A threat covers a whole run, so its techniques count only through an
+            # indicator event with the same wording. That event is what gets linked to a step.
+            "indicator_techniques": sorted(event_techniques(event).union(
+                *(named.get(str(threat_id), {}).get(wording, ()) for wording in wordings))),
             "process_key": process_key(threat_id, event),
             "parent_process_key": parent_process_key(threat_id, event),
             "is_process_creation": process_creation(event),
@@ -337,7 +385,15 @@ def correlate(report, links, explore):
         generic = [name for name in indicators if name.casefold() in GENERIC_INDICATORS]
         specific_event_ids = [e["event_id"] for e in evidence
                               if e["indicator"] in specific and e["event_id"]]
-        if specific:
+        tagged = [e for e in evidence if e["indicator"] in specific and e["indicator_techniques"]]
+        techniques = sorted({technique for e in tagged for technique in e["indicator_techniques"]})
+        technique_match = technique_match_kind(step["technique_id"], techniques)
+        technique_event_ids = [e["event_id"] for e in tagged if e["event_id"] and
+                               technique_match_kind(step["technique_id"], e["indicator_techniques"])
+                               in ("exact", "related")]
+        if technique_match in ("exact", "related"):
+            assessment = "s1_technique_indicator_observed"
+        elif specific:
             assessment = "s1_specific_indicator_observed"
         elif generic:
             assessment = "s1_generic_indicator_only"
@@ -354,7 +410,8 @@ def correlate(report, links, explore):
                           "no_match_in_explore")
         rows.append({
             "link_id": step["link_id"], "ability_id": step["ability_id"],
-            "ability_name": step["ability_name"], "windows_host": host,
+            "ability_name": step["ability_name"], "technique_id": step["technique_id"],
+            "windows_host": host,
             "caldera_status": step["caldera_status"],
             "caldera_start_utc": step["caldera_start_utc"],
             "caldera_end_utc": step["caldera_end_utc"],
@@ -364,6 +421,8 @@ def correlate(report, links, explore):
             "matched_specific_indicators": specific,
             "matched_specific_indicator_event_ids": specific_event_ids,
             "matched_generic_indicators": generic,
+            "indicator_techniques": techniques, "technique_match": technique_match,
+            "technique_indicator_event_ids": technique_event_ids,
             "matched_event_count": len(evidence), "matched_events": evidence,
             "command_evidence_status": command_status,
             "matched_command_process_event_ids": list(dict.fromkeys(
@@ -387,7 +446,7 @@ def correlate(report, links, explore):
             "S1 Explore is limited to known threat stories and does not contain all endpoint activity.",
             "A missing match is not proof an ability was undetected.",
             "Common Remote Memory Allocation/Free events are separated from specific behavioral indicators; neither alone proves a new S1 threat verdict.",
-            "Threat-level indicators from the S1 Overview have no per-ability timestamps in this export.",
+            "Threat-level indicators from the S1 Overview have no per-ability timestamps in this export. Their techniques count only when an indicator event with the same wording is linked to the step.",
             "Matching is heuristic; review event IDs and commands in the source exports before final scoring.",
             "Process-tree attribution starts from a distinct matched process creation event; shared agent ancestors are not treated as ability evidence.",
             "Indirect process-tree matches after step end +10 seconds are not assigned; direct PID/command matches retain the 90-second window.",
@@ -403,7 +462,10 @@ def write_results(run_dir):
     links_path = run_dir / "caldera-links.json"
     links = json.loads(links_path.read_text(encoding="utf-8-sig")) if links_path.exists() else []
     explore = json.loads((run_dir / "s1-explore-events.json").read_text(encoding="utf-8-sig"))
-    output = correlate(report, links, explore)
+    threats_path = run_dir / "s1-threats.json"
+    threats = json.loads(threats_path.read_text(encoding="utf-8-sig")) if threats_path.exists() else {}
+    output = correlate(report, links, explore,
+                       threats.get("threats", []) + threats.get("threats_outside_window", []))
     known_stories = explore.get("threat_ids_scanned")
     output["s1_explore_coverage_status"] = explore.get("coverage_status") or (
         "no_known_threat_stories" if known_stories == [] else
@@ -415,9 +477,7 @@ def write_results(run_dir):
         output["s1_agent_status_collected_at"] = agent.get("collected_at")
     else:
         output["s1_agent_observation_at_collection"] = "not_collected"
-    threats_path = run_dir / "s1-threats.json"
-    if threats_path.exists():
-        threats = json.loads(threats_path.read_text(encoding="utf-8-sig"))
+    if threats:
         output["new_threat_count"] = threats.get("threat_count")
     destination = run_dir / "s1-ability-correlation.json"
     backup = run_dir / "s1-ability-correlation.before-process-tree.json"
@@ -445,7 +505,8 @@ def write_results(run_dir):
                          "window_finalized", "s1_assessment", "s1_outcome", "matched_event_count",
                          "matched_descendant_event_count", "matched_indicator_count",
                          "matched_indicators", "matched_specific_indicators",
-                         "matched_specific_indicator_event_ids", "command_evidence_status",
+                         "matched_specific_indicator_event_ids", "indicator_techniques",
+                         "technique_match", "command_evidence_status",
                          "matched_command_process_count", "matched_command_process_event_ids",
                          "best_command_similarity"))
         for row in output["results"]:
@@ -459,6 +520,7 @@ def write_results(run_dir):
                              "; ".join(row["matched_indicators"]),
                              "; ".join(row["matched_specific_indicators"]),
                              "; ".join(row["matched_specific_indicator_event_ids"]),
+                             "; ".join(row["indicator_techniques"]), row["technique_match"],
                              row["command_evidence_status"], row["matched_command_process_count"],
                              "; ".join(row["matched_command_process_event_ids"]),
                              row["best_command_similarity"] if row["best_command_similarity"] is not None else ""))
@@ -473,7 +535,7 @@ S1_COLUMNS = (
     "s1_operation_new_threat_count", "s1_assessment", "s1_outcome",
     "s1_matched_event_count", "s1_matched_indicator_count",
     "s1_specific_indicators", "s1_generic_indicators",
-    "s1_evidence_event_ids", "s1_specific_indicator_event_ids",
+    "s1_indicator_techniques", "s1_technique_match", "s1_evidence_event_ids", "s1_specific_indicator_event_ids",
     "s1_command_evidence_status", "s1_matched_command_process_count",
     "s1_matched_command_process_event_ids", "s1_best_command_similarity",
 )
@@ -547,6 +609,8 @@ def merge_run_csv(run_dir, correlation=None):
             "s1_matched_indicator_count": s1.get("matched_indicator_count", ""),
             "s1_specific_indicators": joined(s1.get("matched_specific_indicators") or []),
             "s1_generic_indicators": joined(s1.get("matched_generic_indicators") or []),
+            "s1_indicator_techniques": joined(s1.get("indicator_techniques") or []),
+            "s1_technique_match": s1.get("technique_match", ""),
             "s1_evidence_event_ids": unique_ids(s1.get("matched_events") or []),
             "s1_specific_indicator_event_ids": joined(s1.get("matched_specific_indicator_event_ids") or []),
             "s1_command_evidence_status": s1.get("command_evidence_status", ""),

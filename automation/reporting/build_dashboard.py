@@ -20,6 +20,7 @@ from pathlib import Path
 
 import reporting
 from collection import s1_outcome, wazuh_outcome
+from collection.correlate_s1 import threat_techniques
 
 try:
     import yaml   # only the scenario tactics need it; the rest of the report builds without it
@@ -102,7 +103,9 @@ def load_s1_threats(run_dir, linked_ids=(), explore_events=0, agent=None):
       unknown  the saved files cannot support any of these
     linked_ids are threats tied to a step; explore_events is the run's Explore record count;
     agent is what the collector saw when it looked for the endpoint's S1 agent.
-    Only name, classification, confidence and times are read, never event content."""
+    techniques is what S1 names anywhere on the threat, or None when its full record was not saved.
+    It describes the threat and never scores a step.
+    Only name, classification, confidence, techniques and times are read, never event content."""
     try:
         new = json.loads((run_dir / "s1-threats.json").read_text(encoding="utf-8-sig"))
         known = json.loads((run_dir / "s1-threat-events.json").read_text(encoding="utf-8-sig"))
@@ -111,13 +114,16 @@ def load_s1_threats(run_dir, linked_ids=(), explore_events=0, agent=None):
         threats = {str(item["id"]): {
             "id": str(item["id"]), "name": item.get("name"), "created_at": item.get("created_at"),
             "classification": item.get("classification"), "confidence": item.get("confidence"),
-            "event_count": item.get("in_window_event_count") or 0} for item in summaries}
+            "event_count": item.get("in_window_event_count") or 0, "techniques": None} for item in summaries}
         for record in records:
             info, threat_id = record.get("threatInfo") or {}, str(record["id"])
             threats[threat_id] = {
                 "id": threat_id, "name": info.get("threatName"), "created_at": info.get("createdAt"),
                 "classification": info.get("classification"), "confidence": info.get("confidenceLevel"),
-                "event_count": threats.get(threat_id, {}).get("event_count", 0)}
+                "event_count": threats.get(threat_id, {}).get("event_count", 0), "techniques": None}
+        for record in [*records, *new.get("threats_outside_window", [])]:
+            if str(record["id"]) in threats:
+                threats[str(record["id"])]["techniques"] = sorted(set().union(*threat_techniques(record).values()))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {"status": "unknown", "threats": []}
     new_ids, linked = {str(record["id"]) for record in records}, set(linked_ids)
@@ -311,6 +317,8 @@ def build_data(runs, scenarios, *, runs_dir=None):
             flat["s1_outcome"] = s1_outcome(flat["s1_assessment"])
             flat["s1_specific_indicators"] = (s1_row.get("matched_specific_indicators") or []) if s1_row else []
             flat["s1_generic_indicators"] = (s1_row.get("matched_generic_indicators") or []) if s1_row else []
+            flat["s1_indicator_techniques"] = (s1_row.get("indicator_techniques") or []) if s1_row else []
+            flat["s1_technique_match"] = (s1_row.get("technique_match") or "none") if s1_row else ""
             s1_events = [event for event in (s1_row.get("matched_events") or [])
                          if isinstance(event, dict)] if s1_row else []
             flat["s1_evidence_event_ids"] = [event["event_id"] for event in s1_events if event.get("event_id")]
@@ -804,7 +812,7 @@ const SHARED_LABELS = {detected_labelled:"Specific detection", detected_unlabell
 const S1_LABELS = {...SHARED_LABELS, not_assessable:"Not assessable or not collected"};
 /* The whole scale in one place, shown under "How to read this". */
 const SCALE_TEXT = {
-  detected_labelled: "The alert names the ATT&CK technique that was tested, or its parent or sub-technique.",
+  detected_labelled: "The alert or behavioural indicator names the ATT&CK technique that was tested, or its parent or sub-technique.",
   detected_unlabelled: "An alert or behavioural indicator fired, but it does not name that technique.",
   telemetry_only: "The activity was recorded, with no alert or specific indicator.",
   missed: "Collection was complete and nothing matched. Only Wazuh can score this.",
@@ -815,6 +823,7 @@ const S1_NOTE = "S1 only shows activity that belongs to a threat it raised, so a
 const EXECUTION_TEXT = {reported_success: "Ran successfully", nonzero_status_review: "Ended with an error code", unknown: "Result unknown"};
 const executionText = r => EXECUTION_TEXT[r.execution] || String(r.execution || "").replaceAll("_", " ");
 const S1_TEXT = {
+  s1_technique_indicator_observed: "S1 linked a behavioural indicator to this step, and S1 names the tested technique for it (or its parent or sub-technique).",
   s1_specific_indicator_observed: "S1 linked a behavioural indicator to this step, but it does not name the tested technique.",
   s1_generic_indicator_only: "S1 linked only general memory indicators to this step.",
   s1_process_observed: "S1 recorded this step's process, with no indicator.",
@@ -830,8 +839,10 @@ const S1_THREAT = {new: "S1 raised a new threat", earlier: "S1 evidence comes fr
 const s1ThreatState = s1 => s1 ? s1.threat?.status || "unknown" : "not_collected";
 const s1ThreatText = s1 => S1_THREAT[s1ThreatState(s1)] || "S1 was not collected";
 const s1Threats = s1 => s1?.threat?.threats || [];
+/* what S1 names on the whole threat; blank when the run did not save the full record */
+const threatTechniques = t => !t.techniques ? "" : t.techniques.length ? "ATT&CK " + t.techniques.join(", ") : "no ATT&CK technique named";
 const threatText = t => [t.name || "Unnamed threat", t.classification || "classification not saved",
-  "confidence " + (t.confidence || "not saved"), "raised " + (fmtTime(t.created_at) || "at an unknown time")].join(" · ");
+  "confidence " + (t.confidence || "not saved"), threatTechniques(t), "raised " + (fmtTime(t.created_at) || "at an unknown time")].filter(Boolean).join(" · ");
 const runOf = r => DATA.runs.find(run => run.run_id === r.run_id);
 /* one step's S1 reason; a run without a threat says so instead of only "not assessable" */
 const s1Reason = r => r.s1_assessment === "not_assessable" && s1ThreatState(runOf(r)?.s1) === "none"
@@ -1017,7 +1028,7 @@ function renderKpis(rows){
   kpiRow("kpisS1", [
     ["Steps with S1 data", String(withS1.length), `/ ${n}`, missing ? `${missing} in runs saved without S1` : "Every step has S1 data"],
     ["Steps with a linked S1 indicator", String(s1Det), `/ ${n}`, `${pct(s1Det, n)}% had a behavioural indicator`],
-    ["Specific detection", String(s1("specific_detection")), `/ ${n}`, "S1 tags are not read yet"],
+    ["Specific detection", String(s1("specific_detection")), `/ ${n}`, "S1 names the tested technique"],
     ["Telemetry only", String(s1("telemetry_only")), `/ ${n}`, "Seen, no specific indicator"],
     ["Not assessable", String(s1("not_assessable")), `/ ${n}`, "No S1 threat to check against"],
   ]);
@@ -1104,6 +1115,10 @@ const COLS = [["run_utc", "Time"], ["scenario", "Scenario"], ["ability_name", "S
   ["wazuh_outcome", "Wazuh"], ["s1_outcome", "SentinelOne"], ["rule_ids", "Wazuh rule"],
   ["alert_mitre_ids", "Alert tag"], ["time_to_alert_s", "Time to alert"]];
 const shortList = ids => ids.slice(0, 5).join(", ") + (ids.length > 5 ? ` and ${ids.length - 5} more (all are in the CSV export)` : "");
+/* the techniques S1 names for the indicators linked to one step */
+const S1_MATCH = {exact: "same as the tested", related: "parent or sub-technique of the tested", different: "not the tested"};
+const s1Named = r => !r.s1_indicator_techniques?.length ? "" :
+  `${r.s1_indicator_techniques.join(", ")} (${S1_MATCH[r.s1_technique_match] || "tested"} ${r.technique_id || "technique"})`;
 function details(r){
   const box = el("div"), facts = el("dl", "facts");
   [["Tactic", tacticName(r.tactic_norm)], ["Execution", executionText(r) + (r.caldera_status != null ? ` (Caldera status ${r.caldera_status})` : "")],
@@ -1111,6 +1126,7 @@ function details(r){
    ["S1 evidence", s1Reason(r)],
    ["S1 linked indicators", (r.s1_specific_indicators || []).join(", ")],
    ["S1 generic indicators", (r.s1_generic_indicators || []).join(", ")],
+   ["S1 named technique", s1Named(r)],
    ["S1 threat", (r.s1_threat_ids || []).map(id => { const t = s1Threats(runOf(r)?.s1).find(x => x.id === id);
      return (t ? threatText(t) + " · " : "") + "ID " + id; }).join("; ")],
    ["S1 event IDs", shortList(r.s1_evidence_event_ids || [])],
@@ -1292,7 +1308,7 @@ function render(){
 function toCsv(rows){
   const cols = ["run_id", "scenario", "technique_id", "technique_name", "tactic", "ability_name",
     "wazuh_outcome", "s1_outcome", "outcome", "s1_assessment", "technique_match", "execution", "caldera_status",
-    "rule_ids", "max_rule_level", "alert_mitre_ids", "s1_specific_indicators", "s1_evidence_event_ids",
+    "rule_ids", "max_rule_level", "alert_mitre_ids", "s1_specific_indicators", "s1_indicator_techniques", "s1_technique_match", "s1_evidence_event_ids",
     "response", "time_to_alert_s", "collection_complete", "harness_alert_rule_ids", "run_utc"];
   const q = v => { v = v == null ? "" : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
   return "﻿" + cols.join(",") + "\n" + rows.map(r => cols.map(c => q(r[c])).join(",")).join("\n");
@@ -1365,6 +1381,7 @@ function runReport(run){
       add(s1,"div",s1EvidenceKind(r));
       const indicators = [...(r.s1_specific_indicators || []), ...(r.s1_generic_indicators || [])];
       if (indicators.length) add(s1,"small","Indicators: " + indicators.join(", "));
+      if (s1Named(r)) add(s1,"small","S1 names " + s1Named(r));
       if (r.s1_command_evidence === "matched") add(s1,"small","Process command matched");
       if (r.s1_evidence_event_ids?.length) add(s1,"small","Matched S1 events: " + r.s1_evidence_event_ids.length);
       add(meaning,"div","Wazuh: " + finding(r));
@@ -1375,11 +1392,11 @@ function runReport(run){
     add(body,"h2","SentinelOne threats");
     add(body,"p","A threat is not tied to one step, and one threat can cover several runs.");
     const table = add(body,"table"), head = add(add(table,"thead"),"tr"), tbody = add(table,"tbody");
-    for (const title of ["Threat","Classification","Confidence","Raised (UTC)","Raised when","Events in this run"]) add(head,"th",title).scope = "col";
+    for (const title of ["Threat","Classification","Confidence","ATT&CK techniques named","Raised (UTC)","Raised when","Events in this run"]) add(head,"th",title).scope = "col";
     for (const t of s1Threats(run.s1)){
       const tr = add(tbody,"tr"), name = add(tr,"td",t.name || "Unnamed threat");
       add(name,"small","ID: " + t.id);
-      for (const value of [t.classification,t.confidence,t.created_at]) add(tr,"td",value || "Not saved");
+      for (const value of [t.classification,t.confidence,t.techniques && (t.techniques.join(", ") || "None"),t.created_at]) add(tr,"td",value || "Not saved");
       add(tr,"td",{new:"During this run",earlier:"Before this run",later:"After this run"}[t.timing] || "Unknown");
       add(tr,"td",t.event_count);
     }
@@ -1699,6 +1716,7 @@ function compareS1Cell(group){
     if (!s1Collected(row)) continue;
     const indicators = [...(row.s1_specific_indicators || []), ...(row.s1_generic_indicators || [])];
     if (indicators.length) cell.append(el("span", "small", "Indicators: " + indicators.join(", ")));
+    if (s1Named(row)) cell.append(el("span", "small", "S1 names " + s1Named(row)));
     if (row.s1_command_evidence === "matched") cell.append(el("span", "small", "Process command matched"));
     cell.append(el("span", "small", s1Reason(row)));
   }
