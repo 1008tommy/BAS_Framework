@@ -123,7 +123,7 @@ def s1_agent_status(config, host=None):
     agents = [a for page in pages for a in page if isinstance(a, dict)
               and str(a.get("computerName", "")).split(".", 1)[0].casefold() == short]
     if not agents:
-        raise ValueError(f"no S1 agent named {host} in this console")
+        raise ValueError(f"no S1 agent for {host} in this S1 console")
     online = [a for a in agents if a.get("isActive") and not a.get("isDecommissioned")
               and not a.get("isUninstalled")]
     if not online:
@@ -148,10 +148,10 @@ def preflight(scenario=None, full=False, steps=None):
         client.health()
         return "API reachable"
 
-    def sandcat():
+    def caldera_agent():
         agent = check_target(client.agents(), group, host)
         return f"{agent.get('paw')} on {host}, last seen {agent.get('last_seen')}"
-    checks = [check("Caldera", caldera), check("Sandcat agent", sandcat)]
+    checks = [check("Caldera", caldera), check("Caldera agent", caldera_agent)]
     for target in hosts:
         suffix = f" ({target})" if len(hosts) > 1 else ""
         checks.append(check(f"Wazuh agent{suffix}",

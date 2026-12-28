@@ -726,7 +726,7 @@ class ConsoleTests(unittest.TestCase):
     def test_preflight_passes_when_the_lab_is_ready(self):
         checks=self.preflight_with('   Agent ID:   001\n   Status:     Active\n')
         self.assertTrue(all(c['ok'] for c in checks.values()))
-        self.assertIn('tkjszy',checks['Sandcat agent']['detail'])
+        self.assertIn('tkjszy',checks['Caldera agent']['detail'])
 
     def test_preflight_fails_when_the_wazuh_agent_is_not_active(self):
         checks=self.preflight_with('   Agent ID:   001\n   Status:     Disconnected\n')

@@ -69,18 +69,18 @@ def check_target(agents, group, host, max_age_seconds=180, now=None):
     now = now or datetime.now(timezone.utc)
     group_agents = [a for a in (agents or []) if a.get("group") == group]
     if not group_agents:
-        raise ValueError(f"No agent in group {group!r}; relaunch the Sandcat agent on {host}")
+        raise ValueError(f"No Caldera agent in group {group!r}; relaunch it on {host}")
     if len(group_agents) != 1:
-        raise ValueError(f"Group {group!r} has {len(group_agents)} agents; keep exactly one for {host}")
+        raise ValueError(f"Group {group!r} has {len(group_agents)} Caldera agents; keep exactly one, on {host}")
     hosts = sorted({str(a.get("host")) for a in group_agents})
     if hosts != [host]:
         raise ValueError(f"Group {group!r} must contain only {host!r}; found {hosts}. Refusing to run.")
     for agent in group_agents:
         if not agent.get("trusted"):
-            raise ValueError(f"Agent {agent.get('paw')} is not trusted; refusing to run")
+            raise ValueError(f"Caldera agent {agent.get('paw')} is not trusted; refusing to run")
         seen = parse_time(agent.get("last_seen"))
         if seen is None or (now - seen).total_seconds() > max_age_seconds:
-            raise ValueError(f"Agent {agent.get('paw')} last seen {agent.get('last_seen')}, "
+            raise ValueError(f"Caldera agent {agent.get('paw')} was last seen {agent.get('last_seen')}, "
                              f"not within {max_age_seconds}s; let it settle or relaunch it")
     return group_agents[0]
 

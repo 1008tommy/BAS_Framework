@@ -490,7 +490,11 @@ h1{font-size:21px;line-height:1.25;margin:0;font-weight:600;letter-spacing:-.015
 select,input{font-size:13px;color:var(--ink2);background:#fff;border:1px solid var(--line);border-radius:7px;padding:7px 10px}
 input[type=search]{min-width:250px}
 #fTechnique{max-width:min(100%,360px)}
-.filter-note{margin:-10px 0 18px}
+.howto{margin:-6px 0 18px;font-size:12.5px;color:var(--ink2)}
+.howto summary{cursor:pointer;width:max-content;color:var(--accent-ink);font-weight:500}
+.howto dl{display:grid;grid-template-columns:max-content minmax(0,90ch);gap:7px 18px;margin:10px 0 0}
+.howto dt{display:flex;align-items:center;gap:8px;font-weight:600}
+.howto dd{margin:0}
 select:focus-visible,input:focus-visible,button:focus-visible,a:focus-visible,.seg:focus-visible,tr.row:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .btn{font-size:13px;font-weight:500;border-radius:7px;padding:7px 14px;cursor:pointer;border:1px solid var(--line);background:#fff;color:var(--ink2)}
 .btn:hover{border-color:#d8cfd4;color:var(--ink)}
@@ -526,7 +530,6 @@ h2{font-size:14px;font-weight:600;margin:0}
 .srow{display:grid;grid-template-columns:96px minmax(0,1fr);gap:12px;align-items:center}
 .srow+.srow{margin-top:8px}
 .slabel{font-size:13px;font-weight:600;color:var(--ink2)}
-.scale-note{margin:10px 0 0}
 .tbar{display:grid;grid-template-columns:40px minmax(0,1fr);gap:6px;align-items:center;font-size:11px;color:var(--muted);margin-top:4px}
 .tcard .tname{margin-left:0}
 .tctl{display:flex;align-items:flex-start;gap:6px;font-size:11.5px;color:var(--muted);margin-top:5px;line-height:1.35}
@@ -608,6 +611,9 @@ td.time,td.num{font-variant-numeric:tabular-nums;color:var(--ink2)}
 .scn{display:grid;grid-template-columns:repeat(auto-fill,minmax(264px,1fr));gap:12px}
 .scard{border:1px solid var(--line);border-radius:9px;padding:14px 15px;display:flex;flex-direction:column;gap:9px}
 .scard.apt29{grid-column:1/-1}
+.apt29 summary{cursor:pointer;font-size:14px;font-weight:600}
+.apt29 summary .small{font-weight:400;margin-left:8px}
+.scard.apt29:not([open]){display:block}
 .apt-stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px}
 .apt-stage{display:flex;align-items:flex-start;gap:9px;padding:10px;border:1px solid var(--line);border-radius:7px;cursor:pointer}
 .apt-stage input{margin-top:3px;accent-color:var(--accent)}
@@ -616,7 +622,6 @@ td.time,td.num{font-variant-numeric:tabular-nums;color:var(--ink2)}
 .apt-stage small{display:block;color:var(--muted);line-height:1.45}
 .apt-stage .thin{width:100%;margin:5px 0 2px}
 .scard h3{margin:0;font-size:14px;font-weight:600}
-.scard .sid{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-size:11.5px;color:var(--muted);margin-top:-6px}
 .tags{display:flex;flex-wrap:wrap;gap:5px}
 .tag{font-size:12px;font-weight:500;color:var(--ink2);background:var(--line2);border-radius:5px;padding:2px 8px}
 .pills{display:flex;flex-wrap:wrap;gap:5px}
@@ -678,19 +683,18 @@ td.time,td.num{font-variant-numeric:tabular-nums;color:var(--ink2)}
         <select id="fRun" aria-label="Run"></select><select id="fScenario" aria-label="Scenario"></select>
         <select id="fTactic" aria-label="ATT&amp;CK tactic"></select><select id="fTechnique" aria-label="ATT&amp;CK technique"></select>
         <select id="fOutcome" aria-label="Wazuh outcome"></select><select id="fS1Outcome" aria-label="SentinelOne outcome"></select>
-        <input id="search" type="search" placeholder="Search ability, rule or indicator" aria-label="Search">
+        <input id="search" type="search" placeholder="Search step, rule or indicator" aria-label="Search">
         <button class="btn" id="clearFilters" type="button">Clear filters</button>
       </div>
-      <p class="small filter-note">Wazuh and SentinelOne are shown together for the same steps, on one shared outcome scale. S1 Explore covers known threat stories only, so no S1 match is never scored as a miss. Open a step to inspect the source evidence.</p>
+      <details class="howto"><summary>How to read this</summary><dl id="howto"></dl></details>
       <p class="klabel">Wazuh</p>
       <div class="kpis" id="kpis"></div>
-      <p class="klabel">SentinelOne</p>
+      <p class="klabel">SentinelOne (S1)</p>
       <div class="threats" id="s1Threats"></div>
       <div class="kpis" id="kpisS1"></div>
       <section class="panel">
         <div class="ph"><h2>Outcome split</h2><span class="hint" id="splitHint"></span></div>
         <div id="split"></div><div class="legend" id="legend"></div>
-        <p class="small scale-note">Specific: the alert or indicator carries the tested ATT&amp;CK technique. Generic: an alert or behavioural indicator without that technique. Telemetry only: the activity was recorded, with no alert or specific indicator. SentinelOne never scores a miss.</p>
       </section>
       <section class="panel">
         <div class="ph"><h2>ATT&amp;CK coverage by tactic</h2><span class="hint">Select a technique to filter the steps</span></div>
@@ -711,16 +715,16 @@ td.time,td.num{font-variant-numeric:tabular-nums;color:var(--ink2)}
     /*__REPORT_VIEW__*/
     <section class="view" id="view-compare" aria-labelledby="h-compare">
       <div class="phead"><div><h1 id="h-compare">Compare runs</h1>
-        <p class="sub">Compare evidence from two CALDERA executions at different times.</p></div></div>
+        <p class="sub">See what changed between two runs of the same scenario.</p></div></div>
       <div class="filters compare-filters">
-        <label>Scenario filter<select id="cmpScenario"></select></label>
+        <label>Scenario<select id="cmpScenario"></select></label>
         <label>Earlier run<select id="cmpBase"></select></label>
         <label>Later run<select id="cmpLater"></select></label>
       </div>
       <p id="cmpNotice" role="status"></p>
       <section class="panel flush" id="cmpPanel" hidden>
         <div class="ph"><h2>Step comparison</h2></div>
-        <div class="tablewrap"><table><thead><tr><th scope="col">Scenario step</th><th scope="col">Control</th>
+        <div class="tablewrap"><table><thead><tr><th scope="col">Step</th><th scope="col">Control</th>
           <th scope="col">Earlier evidence</th><th scope="col">Later evidence</th><th scope="col">What changed</th></tr></thead><tbody id="cmpBody"></tbody></table></div>
       </section>
     </section>
@@ -740,7 +744,7 @@ td.time,td.num{font-variant-numeric:tabular-nums;color:var(--ink2)}
         <pre id="log" hidden></pre>
         <div class="lognote" id="logNote"></div>
       </section>
-      <p class="guard">Each launch requires one trusted agent in the selected target group, uses the plain-text obfuscator, and checks cleanup after the operation. Revert the VM snapshot if cleanup fails.</p>
+      <p class="guard">If cleanup fails after a run, revert the endpoint to its VM snapshot.</p>
     </section>
   </div></main>
 </div>
@@ -749,7 +753,7 @@ td.time,td.num{font-variant-numeric:tabular-nums;color:var(--ink2)}
 const DATA = /*__DATA__*/null;
 const OUT = DATA.outcome_order;
 const SERVED = !!DATA.served;
-const LABELS = {detected_labelled:"Alert with exact or related tag", detected_unlabelled:"Related alert — technique unconfirmed",
+const LABELS = {detected_labelled:"Alert with exact or related tag", detected_unlabelled:"Alert without the tested tag",
   telemetry_only:"Logged without a matched alert", missed:"No matching evidence observed", not_assessable:"Not assessable"};
 const COMMON_LABELS = {specific_detection:"Specific detection", generic_detection:"Generic detection",
   telemetry_only:"Telemetry only", no_detection_observed:"No detection observed", not_assessable:"Not assessable"};
@@ -760,13 +764,25 @@ const COMMON_BADGE = {specific_detection:"detected_labelled", generic_detection:
 const SHARED_LABELS = {detected_labelled:"Specific detection", detected_unlabelled:"Generic detection",
   telemetry_only:"Telemetry only", missed:"No detection observed", not_assessable:"Not assessable"};
 const S1_LABELS = {...SHARED_LABELS, not_assessable:"Not assessable or not collected"};
+/* The whole scale in one place, shown under "How to read this". */
+const SCALE_TEXT = {
+  detected_labelled: "The alert names the ATT&CK technique that was tested, or its parent or sub-technique.",
+  detected_unlabelled: "An alert or behavioural indicator fired, but it does not name that technique.",
+  telemetry_only: "The activity was recorded, with no alert or specific indicator.",
+  missed: "Collection was complete and nothing matched. Only Wazuh can score this.",
+  not_assessable: "There is not enough data to judge the step.",
+};
+const S1_NOTE = "S1 only shows activity that belongs to a threat it raised, so a step without an S1 match is not a miss.";
+/* Caldera's saved result for a step, in words. Exports keep the original value. */
+const EXECUTION_TEXT = {reported_success: "Ran successfully", nonzero_status_review: "Ended with an error code", unknown: "Result unknown"};
+const executionText = r => EXECUTION_TEXT[r.execution] || String(r.execution || "").replaceAll("_", " ");
 const S1_TEXT = {
-  s1_specific_indicator_observed: "A behavioural S1 indicator is linked to this step's process. S1 has not confirmed the tested technique.",
-  s1_generic_indicator_only: "Only generic S1 memory indicators are linked to this step.",
-  s1_process_observed: "S1 recorded this step's process, but no indicator is linked to it.",
-  ambiguous: "S1 records overlap more than one step; review them by hand.",
-  no_matched_explore_evidence: "No S1 Explore record matched this step. Explore covers known threat stories only, so this is not scored as a miss.",
-  not_assessable: "S1 could not be assessed for this step: no threat story covered the window.",
+  s1_specific_indicator_observed: "S1 linked a behavioural indicator to this step, but it does not name the tested technique.",
+  s1_generic_indicator_only: "S1 linked only general memory indicators to this step.",
+  s1_process_observed: "S1 recorded this step's process, with no indicator.",
+  ambiguous: "S1 records overlap more than one step. Review them by hand.",
+  no_matched_explore_evidence: "No S1 record matched this step. This is not a miss.",
+  not_assessable: "No S1 threat covered this step, so there is nothing to check it against.",
   not_collected: "S1 was not collected for this run.",
 };
 /* Whether S1 had a threat for a run. A threat covers a whole run, so it never scores a single step. */
@@ -781,13 +797,15 @@ const threatText = t => [t.name || "Unnamed threat", t.classification || "classi
 const runOf = r => DATA.runs.find(run => run.run_id === r.run_id);
 /* one step's S1 reason; a run without a threat says so instead of only "not assessable" */
 const s1Reason = r => r.s1_assessment === "not_assessable" && s1ThreatState(runOf(r)?.s1) === "none"
-  ? "S1 raised no threat in this run, so it has no records to check this step against."
+  ? "S1 raised no threat in this run, so there is nothing to check this step against."
   : S1_TEXT[r.s1_assessment] || "Review the saved S1 evidence.";
 const ADVICE = {
-  detected_unlabelled: r => `An alert fired, but its ATT&CK tag is ${r.alert_mitre_ids || "empty"} rather than ${r.technique_id}. Review the rule's tag.`,
-  telemetry_only: () => "Wazuh logged matching activity. No matching alert was found in this collection.",
-  missed: () => "No matching evidence was found in the collected records; verify execution and monitoring before calling this a miss.",
-  not_assessable: () => "Not assessable: check the executor PID, the time window and collection completeness.",
+  detected_unlabelled: r => r.alert_mitre_ids
+    ? `An alert fired, but it is tagged ${r.alert_mitre_ids.replaceAll(";", ", ")}, not ${r.technique_id}.`
+    : "An alert fired, but it has no ATT&CK tag.",
+  telemetry_only: () => "Wazuh logged the activity but raised no alert.",
+  missed: () => "Nothing matched. Check that the step ran and was monitored before calling this a miss.",
+  not_assessable: () => "Check the process ID, the time window and the collection status.",
 };
 const ICONS = {
   ok: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="var(--detected_labelled)"/><path d="M4.8 8.3l2.1 2.1 4.3-4.6" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -813,7 +831,8 @@ const tacticName = t => TACTICS[t] || String(t || "unknown").replace(/-/g, " ");
 /* operation names are "<scenario>-<UTC stamp>"; show the scenario's own name */
 const specFor = op => (DATA.scenarios || []).find(sp => sp.scenario && String(op || "").startsWith(sp.scenario + "-"));
 const scenarioName = op => { const sp = specFor(op); return sp ? (sp.name || sp.scenario) : String(op || ""); };
-const runLabel = id => { const m = /^(\d{8}T\d{6}Z)-(\w+)$/.exec(id || ""); return m ? `${fmtStamp(m[1])} · ${m[2]}` : String(id || ""); };
+const runLabel = id => { const m = /^(\d{8}T\d{6})\d*Z-(\w+)(?:-(.+))?$/.exec(id || "");
+  return m ? [fmtStamp(m[1] + "Z"), m[2], m[3]].filter(Boolean).join(" · ") : String(id || ""); };
 /* Every outcome has a glyph as well as a colour, so no outcome depends on colour alone:
    tick = labelled, ! = unlabelled, eye = telemetry only, cross = missed, ? = not assessable. */
 const GLYPHS = {
@@ -830,7 +849,6 @@ function badge(o, size, bare){
   s.innerHTML = `<svg width="${size}" height="${size}" viewBox="0 0 16 16" aria-hidden="true">${disc}<g fill="none" stroke="${ink}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${GLYPHS[k]}</g></svg>`;
   return s;
 }
-function chip(o){ const c = el("span", "chip"); c.append(badge(o, 16), document.createTextNode(LABELS[o] || o)); return c; }
 function commonChip(o){ const c = el("span", "chip"); c.append(badge(COMMON_BADGE[o] || "not_assessable", 16),
   document.createTextNode(COMMON_LABELS[o] || "Not assessable")); return c; }
 function icon(kind){ const s = el("span", "ico"); s.innerHTML = ICONS[kind]; return s; }
@@ -893,7 +911,7 @@ function tagText(r){
 }
 function finding(r){
   if (hasMatchedAlert(r)) return tagText(r) + ". " + (hasExactTag(r) ?
-    "The rule carries the tested tag; review the behaviour it describes." :
+    "Check that the rule describes the tested behaviour." :
     "The alert does not confirm the tested behaviour.");
   return LABELS[r.outcome] || "Not assessable";
 }
@@ -948,8 +966,8 @@ function renderKpis(rows){
   kpiRow("kpis", [
     ["Steps scored", String(n), "", plural(runs, "run")],
     ["Steps with a matched alert", String(det), `/ ${n}`, `${pct(det, n)}% had an alert match`],
-    ["Exact ATT&CK tag match", String(exact), `/ ${n}`, "Same ID as the tested technique"],
-    ["Logged without a matched alert", String(c("telemetry_only")), `/ ${n}`, "Matching telemetry only"],
+    ["Exact ATT&CK tag match", String(exact), `/ ${n}`, "Tag matches the tested technique"],
+    ["Telemetry only", String(c("telemetry_only")), `/ ${n}`, "Logged, no alert"],
     ["Median time to alert", med != null ? tta(med) : "n/a", "", med != null && med > 120 ? "late: was the manager up?" : "event to alert"],
   ]);
   /* same steps, so both rows share one denominator; steps from runs without S1 count as not collected */
@@ -958,9 +976,9 @@ function renderKpis(rows){
   kpiRow("kpisS1", [
     ["Steps with S1 data", String(withS1.length), `/ ${n}`, missing ? `${missing} in runs saved without S1` : "Every step has S1 data"],
     ["Steps with a linked S1 indicator", String(s1Det), `/ ${n}`, `${pct(s1Det, n)}% had a behavioural indicator`],
-    ["Specific detection", String(s1("specific_detection")), `/ ${n}`, "Not scored until S1 tags are read"],
-    ["Seen, no specific indicator", String(s1("telemetry_only")), `/ ${n}`, "Process seen in S1 Explore"],
-    ["Not assessable", String(s1("not_assessable")), `/ ${n}`, "Outside known threat stories"],
+    ["Specific detection", String(s1("specific_detection")), `/ ${n}`, "S1 tags are not read yet"],
+    ["Telemetry only", String(s1("telemetry_only")), `/ ${n}`, "Seen, no specific indicator"],
+    ["Not assessable", String(s1("not_assessable")), `/ ${n}`, "No S1 threat to check against"],
   ]);
 }
 /* one line per answer, with the run count when several runs are in view */
@@ -1041,19 +1059,20 @@ function renderMatrix(rows){
     });
   });
 }
-const COLS = [["run_utc", "Time"], ["scenario", "Scenario"], ["ability_name", "Ability"], ["technique_id", "Technique"],
+const COLS = [["run_utc", "Time"], ["scenario", "Scenario"], ["ability_name", "Step"], ["technique_id", "Technique"],
   ["wazuh_outcome", "Wazuh"], ["s1_outcome", "SentinelOne"], ["rule_ids", "Wazuh rule"],
   ["alert_mitre_ids", "Alert tag"], ["time_to_alert_s", "Time to alert"]];
+const shortList = ids => ids.slice(0, 5).join(", ") + (ids.length > 5 ? ` and ${ids.length - 5} more (all are in the CSV export)` : "");
 function details(r){
   const box = el("div"), facts = el("dl", "facts");
-  [["Tactic", tacticName(r.tactic_norm)], ["Execution", r.execution], ["Caldera status", r.caldera_status],
-   ["Alert tag comparison", tagText(r)], ["Rule levels", r.rule_levels], ["Response evidence", r.response === "executed" ? "Response-related alert; action not verified" : "No verified action recorded"],
-   ["Wazuh detail", LABELS[r.outcome] || r.outcome], ["S1 evidence", s1Reason(r)],
+  [["Tactic", tacticName(r.tactic_norm)], ["Execution", executionText(r) + (r.caldera_status != null ? ` (Caldera status ${r.caldera_status})` : "")],
+   ["Rule levels", r.rule_levels], ["Response evidence", r.response === "executed" ? "Response-related alert; action not verified" : ""],
+   ["S1 evidence", s1Reason(r)],
    ["S1 linked indicators", (r.s1_specific_indicators || []).join(", ")],
    ["S1 generic indicators", (r.s1_generic_indicators || []).join(", ")],
    ["S1 threat", (r.s1_threat_ids || []).map(id => { const t = s1Threats(runOf(r)?.s1).find(x => x.id === id);
      return (t ? threatText(t) + " · " : "") + "ID " + id; }).join("; ")],
-   ["S1 event IDs", (r.s1_evidence_event_ids || []).join(", ")],
+   ["S1 event IDs", shortList(r.s1_evidence_event_ids || [])],
    ["Operation", r.operation_name], ["Run", r.run_id]]
     .forEach(([k, v]) => { if (v == null || v === "") return; facts.append(el("dt", null, k), el("dd", null, String(v))); });
   box.append(el("p", null, finding(r)));
@@ -1065,7 +1084,7 @@ function details(r){
     return text;
   });
   if (r.technique_match === "different" && r.alert_mitre_ids)
-    lines.push(`Interpretation: Wazuh tagged ${r.alert_mitre_ids.replaceAll(";", ", ")}; CALDERA tested ${r.technique_id}. The rule text is not proof of technique-specific detection.`);
+    lines.push(`Wazuh tagged ${r.alert_mitre_ids.replaceAll(";", ", ")}, but the step tested ${r.technique_id}.`);
   const archiveCount = r.archive_count ?? (r.archive_evidence || []).length;
   if (archiveCount) lines.push(`${plural(archiveCount, "telemetry event")} matched in the archives`);
   (r.notes || []).forEach(t => lines.push("note: " + t));
@@ -1127,7 +1146,7 @@ function renderGaps(rows){
   if (!gaps.length) { g.append(el("p", "muted", rows.length ? "Every step has an alert with the exact tested tag." : "No scored steps yet.")); return; }
   gaps.forEach(r => {
     const d = el("div", "item"), top = el("div", "itop");
-    top.append(chip(r.outcome), el("span", "strong", r.technique_id || "?"), el("span", "muted", r.ability_name || ""));
+    top.append(commonChip(r.wazuh_outcome), el("span", "strong", r.technique_id || "?"), el("span", "muted", r.ability_name || ""));
     d.append(top, el("p", "itext", (ADVICE[r.outcome] || finding)(r))); g.append(d);
   });
 }
@@ -1148,37 +1167,36 @@ function renderHealth(){
     const headline = steps.length ? `${observed} of ${steps.length} steps have Wazuh evidence` : "No scored steps";
     top.append(icon(issue ? "warn" : !steps.length || missing ? "wait" : "ok"), el("span", "strong", headline), el("span", "muted", resultScenarioName(r)));
     d.append(top);
-    if (queueIssue) d.append(el("p", "itext", "Wazuh reported an agent queue warning; review whether telemetry was lost."));
-    if (archiveIssue) d.append(el("p", "itext", "Raw archive evidence was unavailable; review this run before comparing coverage."));
+    if (queueIssue) d.append(el("p", "itext", "The Wazuh agent's queue filled up, so some events may be lost."));
+    if (archiveIssue) d.append(el("p", "itext", "The Wazuh archives could not be read in full, so some evidence may be missing."));
     if (!issue && missing) d.append(el("p", "itext", r.collection_complete
-      ? `${missing} step${missing === 1 ? "" : "s"} had no matching evidence; review the scored outcomes.`
-      : `${missing} step${missing === 1 ? "" : "s"} without matching evidence remain not assessable.`));
-    d.append(el("p", "itext", s1Collection(r.s1)));
-    s1Threats(r.s1).forEach(t => d.append(el("p", "itext", "S1 threat: " + threatText(t))));
+      ? `${plural(missing, "step")} had no matching evidence.`
+      : `${plural(missing, "step")} without evidence stay not assessable, because collection was not confirmed complete.`));
+    d.append(el("p", "itext", s1ThreatText(r.s1) + "."));
     const technical = el("details", "health-details");
     technical.append(el("summary", null, "Collection timing and checks"));
     [["Window", `${at(r.window_start)} to ${at(r.window_end)}`], ["Latest alert event", at(r.agent_watermark)], ["Latest archive event", at(r.archive_watermark)],
      ["Wait ended", r.collection_stop_reason ? r.collection_stop_reason.replaceAll("_", " ") : "not recorded"],
-     ["Agent queue alerts", (r.queue_alert_rule_ids || []).join(", ") || "none"], ["Harness rules excluded", noise.join(", ") || "none"]]
+     ["Wazuh agent queue alerts", (r.queue_alert_rule_ids || []).join(", ") || "none"], ["Test-tool rules left out", noise.join(", ") || "none"],
+     ["SentinelOne", s1Collection(r.s1)], ["S1 threat", s1Threats(r.s1).map(threatText).join("; ") || "none"]]
       .forEach(([k, v]) => facts.append(el("dt", null, k), el("dd", null, v)));
     technical.append(facts, el("p", "small", r.run_id));
     if (!r.collection_complete) technical.append(el("p", "small",
       !r.agent_watermark || new Date(r.agent_watermark) < new Date(r.window_end)
-        ? "No later alert event was observed after the window end. This limits no-evidence scoring; it does not indicate a collection error."
-        : "A collection check limited no-evidence scoring; review the archive and queue details above."));
+        ? "No later Wazuh alert proved that the window was fully collected, so steps without evidence are not scored as missed. This is not an error."
+        : "A collection check did not pass, so steps without evidence are not scored as missed."));
     d.append(technical);
     h.append(d);
   });
 }
 /* one line per run: whether S1 had a threat, then what its collection saved; no event content */
 function s1Collection(s1){
-  if (!s1) return "SentinelOne: not collected for this run.";
+  if (!s1) return "Not collected";
   const words = v => String(v).replaceAll("_", " "), parts = [s1ThreatText(s1)];
   if (s1.s1_explore_collection_status && s1.s1_explore_collection_status !== "success") parts.push("collection " + words(s1.s1_explore_collection_status));
-  if (s1.s1_explore_coverage_status) parts.push(words(s1.s1_explore_coverage_status));
-  if (s1.explore_event_count != null) parts.push(plural(Number(s1.explore_event_count), "Explore record"));
-  if (s1.s1_agent_observation_at_collection) parts.push("agent " + words(s1.s1_agent_observation_at_collection) + " at collection");
-  return "SentinelOne: " + parts.join(" · ") + ".";
+  if (s1.explore_event_count != null) parts.push(plural(Number(s1.explore_event_count), "S1 record"));
+  if (s1.s1_agent_observation_at_collection) parts.push("S1 agent " + words(s1.s1_agent_observation_at_collection) + " at collection");
+  return parts.join(" · ");
 }
 function fill(id, label, values, show){
   const s = $(id); s.replaceChildren(el("option", null, label)); s.firstChild.value = "";
@@ -1211,11 +1229,11 @@ function cleanupContent(run){
       "Cleanup status unavailable for this saved run."));
     return box;
   }
-  box.append(el("p", "small", "CALDERA execution status only. Cleanup is excluded from detection coverage."));
+  box.append(el("p", "small", "Status from Caldera. Cleanup steps are not scored."));
   const list = el("ul");
   for (const step of steps){
     const status = step.status === "0" ? "Reported success" : step.status == null ? "Status unavailable" :
-      "CALDERA status " + step.status + " — review required";
+      "Caldera status " + step.status + ", review required";
     list.append(el("li", null, (step.name ? "Cleanup for " + step.name : "Cleanup step") +
       ": " + status + " · Link: " + step.id));
   }
@@ -1277,7 +1295,7 @@ function runReport(run){
     ["Execution time (UTC)",run.execution_time],["Collection window (UTC)",[run.window_start,run.window_end].filter(Boolean).join(" to ")],
     ["Wazuh archive collection",run.archive_collection_status],
     ["Wazuh collection checks",compareIssues(run).join("; ") || "Saved checks passed; completeness is not guaranteed."],
-    ["SentinelOne",s1Collection(run.s1).replace(/^SentinelOne: /, "")]
+    ["SentinelOne",s1Collection(run.s1)]
   ]){add(dl,"dt",key);add(dl,"dd",value || "Not recorded");}
   add(body,"h2","Findings");
   add(body,"p","Wazuh: " + plural(rows.length,"scored step") + "; " + rows.filter(hasMatchedAlert).length +
@@ -1295,8 +1313,8 @@ function runReport(run){
     for (const r of rows){
       const tr = add(tbody,"tr"), step = add(tr,"td",r.ability_name || "Unnamed step");
       add(step,"small",[r.technique_id,r.run_utc].filter(Boolean).join(" · "));
-      if (r.link_id) add(step,"small","CALDERA link: " + r.link_id);
-      add(tr,"td",r.execution || "Not recorded");
+      if (r.link_id) add(step,"small","Caldera link: " + r.link_id);
+      add(tr,"td",executionText(r) || "Not recorded");
       const evidence = add(tr,"td"), rules = wazuhRules(r,true);
       if (hasMatchedAlert(r) && rules.length) rules.forEach(x => add(evidence,"div","Rule " + x.id + ": " + (x.description || "Description not saved")));
       else add(evidence,"div",evidenceKind(r));
@@ -1328,7 +1346,7 @@ function runReport(run){
   add(body,"h2","Cleanup (unscored)");
   body.append(doc.importNode(cleanupContent(run),true));
   add(body,"h2","Limitations");
-  add(body,"p","An alert or matching ATT&CK tag alone does not confirm the behaviour tested. No match means no matching evidence was found in the collected records. SentinelOne records cover known threat stories only, so a step without an S1 match is not a miss. This report does not establish prevention or a completed response.");
+  add(body,"p","An alert or matching ATT&CK tag alone does not confirm the behaviour tested. No match means no matching evidence was found in the collected records. " + S1_NOTE + " This report does not establish prevention or a completed response.");
   return "<!doctype html>" + doc.documentElement.outerHTML;
 }
 
@@ -1363,7 +1381,7 @@ let checkedScenario = "", checkedFull = false;
 async function preflight(scenario = checkedScenario, full = checkedFull, steps = null){
   checkedScenario = scenario; checkedFull = full;
   const box = $("pre");
-  box.replaceChildren(checkRow("wait", "Checking", "Caldera, the Sandcat agent, the Wazuh agent and SentinelOne"));
+  box.replaceChildren(checkRow("wait", "Checking", "Caldera and the endpoint's Caldera, Wazuh and SentinelOne agents"));
   let checks;
   try {
     const params = new URLSearchParams();
@@ -1385,11 +1403,11 @@ function checkRow(kind, name, detail){ const row = el("div", "crow"); row.append
 async function launch(sp, chained = false, steps = null){
   const host = sp.target_host || DATA.default_host || "the configured Windows host";
   const group = sp.target_group || DATA.default_group || "the configured group";
-  if (steps && !steps.length) { setJob("bad", "Select a stage", "Choose at least one APT29 step."); return; }
-  const label = steps ? `APT29 Steps ${steps.map(name => name.split("-").pop()).join(", ")}` : chained ? "the full APT29 sequence (Steps 1-4)" : (sp.name || sp.scenario);
+  if (steps && !steps.length) { setJob("bad", "Select a stage", "Choose at least one APT29 stage."); return; }
+  const label = steps ? `APT29 stages ${steps.map(name => name.split("-").pop()).join(", ")}` : chained ? "the full APT29 sequence (stages 1 to 4)" : (sp.name || sp.scenario);
   const selectedSpecs = steps?.map(name => DATA.scenarios.find(item => item.scenario === name)) || [];
-  const target = steps ? [...new Set(selectedSpecs.map(item => item?.target_host).filter(Boolean))].join(" and ") : chained ? "SCRANTON and NASHUA using their configured agent groups" : `${host} (group ${group})`;
-  const note = steps ? "Selected stages run in order. Step 4 may reboot SCRANTON." : sp.launch_note || "This runs the scenario in the lab.";
+  const target = steps ? [...new Set(selectedSpecs.map(item => item?.target_host).filter(Boolean))].join(" and ") : chained ? "SCRANTON and NASHUA" : `${host} (Caldera group ${group})`;
+  const note = steps ? "Selected stages run in order. Stage 4 may reboot SCRANTON." : sp.launch_note || "This runs the scenario in the lab.";
   if (!confirm(`Launch ${label} on ${target}?\n\n${note}`)) return;
   setJob("wait", "Checking the lab before launch", "");
   const failed = (await preflight(sp.scenario, chained, steps)).filter(c => !c.ok && !c.optional);
@@ -1403,7 +1421,7 @@ async function launch(sp, chained = false, steps = null){
   } catch (e) { setJob("bad", "Launch failed", e.message); }
 }
 function showCmd(sp, chained = false, steps = null){
-  if (steps && !steps.length) { setJob("bad", "Select a stage", "Choose at least one APT29 step."); return; }
+  if (steps && !steps.length) { setJob("bad", "Select a stage", "Choose at least one APT29 stage."); return; }
   const files = steps ? steps.map(name => `scenarios/${name}.json`).join(" ")
     : sp.file + (chained ? (sp.chain_steps || []).map(name => ` scenarios/${name}.json`).join("") : "");
   const flag = chained || steps ? "--collect-after-all" : "--collect";
@@ -1438,21 +1456,20 @@ function apt29StageLastRun(rows){
 function renderApt29Card(root){
   const order = [root.scenario, ...(root.chain_steps || [])];
   const stages = order.map(name => DATA.scenarios.find(item => item.scenario === name)).filter(Boolean);
-  const card = el("div", "scard apt29"), choices = el("div", "apt-stages"), act = el("div", "act");
-  card.append(el("h3", null, "APT29 S1"),
-    el("p", "small", "Select stages to run in order. Each selected stage saves its own CALDERA operation and control results."));
+  const card = el("details", "scard apt29"), title = el("summary", null, "APT29 S1"), choices = el("div", "apt-stages"), act = el("div", "act");
+  title.append(el("span", "small", `${plural(stages.length, "stage")} on ${[...new Set(stages.map(s => s.target_host).filter(Boolean))].join(" and ")}`));
+  card.append(title);
   stages.forEach((stage, index) => {
     const row = el("label", "apt-stage"), box = el("input"), details = el("div");
     box.type = "checkbox"; box.value = stage.scenario; box.checked = index < 3;
     const previous = lastRun(stage);
-    details.append(el("strong", null, `Step ${index + 1}: ${stage.name.replace(/^APT29 S1 Step [1-4] - /, "")}`),
+    details.append(el("strong", null, `Stage ${index + 1}: ${stage.name.replace(/^APT29 S1 Step [1-4] - /, "")}`),
       el("small", null, `${stage.target_host} · ${stage.target_group}`),
       apt29StageLastRun(previous));
     row.append(box, details); choices.append(row);
   });
   card.append(choices,
-    el("p", "small", "Blue = matched alert or indicator; orange = telemetry without one; gray = not assessable."),
-    el("p", "small", "Step 1 creates the Step 2 agent; Step 2 creates the Step 3 agent. Step 4 may reboot SCRANTON. Skipped prerequisite stages need their agents already running."));
+    el("p", "small", "Stages run in order. Stage 1 starts the Caldera agent for Stage 2, and Stage 2 starts the one for Stage 3. Stage 4 may reboot SCRANTON."));
   const button = el("button", SERVED ? "btn pri launch" : "btn", SERVED ? "Run selected APT29 stages" : "Show selected command");
   button.type = "button";
   button.onclick = () => {
@@ -1480,8 +1497,8 @@ function renderScenarios(){
     else last.append(el("div", "small", "Not run yet"));
     const single = el("button", SERVED ? "btn pri launch" : "btn", SERVED ? "Launch" : "Show command");
     single.type = "button"; single.onclick = () => SERVED ? launch(sp) : showCmd(sp); act.append(single);
-    card.append(el("h3", null, sp.name || sp.scenario), el("div", "sid", sp.file || sp.scenario));
-    if (sp.target_host) card.append(el("div", "small", `Target: ${sp.target_host} · group ${sp.target_group}`));
+    card.append(el("h3", null, sp.name || sp.scenario));
+    if (sp.target_host) card.append(el("div", "small", `Endpoint: ${sp.target_host} · Caldera group ${sp.target_group}`));
     if (sp.launch_note) card.append(el("p", "small", sp.launch_note));
     if (tags.childElementCount) card.append(tags);
     card.append(pills, last, act);
@@ -1490,17 +1507,17 @@ function renderScenarios(){
 }
 function renderRun(){
   if (DATA.live_reports){
-    $("runMode").textContent = "This dashboard is open in read-only mode.";
+    $("runMode").textContent = "Read-only mode: launching is off.";
     $("recheck").hidden = true;
     return;
   }
   $("runMode").textContent = SERVED
-    ? "Connected to the local control console. Select APT29 stages and run them in order; other scenarios launch individually."
-    : "Static report opened as a file. Start python bas.py serve-dashboard to check the lab and launch from this page.";
+    ? "Each launch runs the scenario, then collects Wazuh and SentinelOne."
+    : "This is a saved copy. To launch from here, start python bas.py serve-dashboard.";
   renderScenarios();
   if (!SERVED) {
     $("recheck").hidden = true;
-    $("pre").replaceChildren(checkRow("wait", "Not connected", "Lab checks need the control console"));
+    $("pre").replaceChildren(checkRow("wait", "Not connected", "Lab checks only work from serve-dashboard"));
     setJob("wait", "Idle", "");
     return;
   }
@@ -1522,10 +1539,9 @@ function compareOptions(select, entries, preferred){
 }
 function compareIssues(run){
   const issues = [];
-  if (run.archive_collection_status !== "success") issues.push("archive collection unavailable or unverified");
-  if (run.partial_archive) issues.push("incomplete archive records");
-  if (run.queue_alert_rule_ids?.length) issues.push("agent queue warning");
-  if (run.collection_complete !== true) issues.push("collection completeness not confirmed");
+  if (run.archive_collection_status !== "success" || run.partial_archive) issues.push("Wazuh archives not read in full");
+  if (run.queue_alert_rule_ids?.length) issues.push("Wazuh agent queue warning");
+  if (run.collection_complete !== true) issues.push("collection not confirmed complete");
   return issues;
 }
 function evidenceKind(row){
@@ -1548,10 +1564,10 @@ function compareCell(group){
   if (!group.length) cell.textContent = "Step not present";
   for (const row of group){
     cell.append(el("strong", null, evidenceKind(row)));
-    const parts = [row.execution, row.rule_ids ? "Rules: " + row.rule_ids : "",
-      row.matched_archive_event_count != null ? "Archive matches: " + row.matched_archive_event_count : ""];
+    const parts = [executionText(row),
+      row.matched_archive_event_count != null ? plural(Number(row.matched_archive_event_count), "log record") : ""];
     cell.append(el("span", "small", parts.filter(Boolean).join(" · ")));
-    wazuhRules(row).forEach(rule => cell.append(el("div", "small", `Wazuh ${rule.id}: ${rule.description || "Description not saved"}`)));
+    wazuhRules(row).forEach(rule => cell.append(el("div", "small", `Rule ${rule.id}: ${rule.description || "description not saved"}`)));
   }
   return cell;
 }
@@ -1592,33 +1608,33 @@ function renderComparison(base, later){
   const body = $("cmpBody"), note = $("cmpNotice");
   body.replaceChildren(); $("cmpPanel").hidden = !(base && later);
   if (!base || !later){
-    note.textContent = "Choose two different CALDERA executions. If this scenario has only one execution, run it again to compare it over time.";
+    note.textContent = "Choose two runs. If a scenario has only one run, run it again to compare.";
     return;
   }
   const issues = [];
-  for (const [label, run] of [["Earlier",base],["Later",later]]){
+  for (const [label, run] of [["Earlier run",base],["Later run",later]]){
     const health = compareIssues(run);
     if (health.length) issues.push(label + ": " + health.join(", ") + ".");
   }
   const sameScenario = runGroups.get(base.run_id) === runGroups.get(later.run_id);
-  if (!sameScenario) issues.push("Scenarios differ; step outcomes are listed, not compared as equivalent tests.");
+  if (!sameScenario) issues.push("These are different scenarios, so their steps are listed but not compared.");
   if (base.hosts.length !== 1 || later.hosts.length !== 1 || base.hosts[0] !== later.hosts[0])
     issues.push("Endpoint differs or is unknown (" + (base.hosts.join(", ") || "unknown") + " / " + (later.hosts.join(", ") || "unknown") + ").");
-  note.textContent = issues.length ? issues.join(" ") + " Differences are observations only." :
-    "Comparing two executions on " + base.hosts[0] + ". A matched alert or indicator alone does not confirm the tested behaviour.";
+  note.textContent = issues.length ? issues.join(" ") : "Both runs were on " + base.hosts[0] + ".";
   const left = compareSteps(DATA.rows.filter(r => r.run_id === base.run_id), sameScenario ? "" : base.run_id);
   const right = compareSteps(DATA.rows.filter(r => r.run_id === later.run_id), sameScenario ? "" : later.run_id);
   for (const key of new Set([...left.keys(), ...right.keys()])){
     const a = left.get(key) || [], b = right.get(key) || [], sample = a[0] || b[0];
-    const step = el("th", null, sample.ability_name || "Unnamed step"); step.scope = "row";
+    const step = el("th", null, sample.ability_name || "Unnamed step"), withS1 = [...a, ...b].some(s1Collected);
+    step.scope = "rowgroup"; step.rowSpan = withS1 ? 2 : 1;   // named once for both controls
     step.append(el("span","small",sample.technique_id));
     const wazuh = el("tr");
     wazuh.append(step, el("td", null, "Wazuh"), compareCell(a), compareCell(b),
       el("td", null, comparisonChange(a, b, "Wazuh", issues)));
     body.append(wazuh);
-    if ([...a, ...b].some(s1Collected)){
+    if (withS1){
       const s1 = el("tr");
-      s1.append(el("th", null, sample.ability_name || "Unnamed step"), el("td", null, "SentinelOne"),
+      s1.append(el("td", null, "SentinelOne"),
         compareS1Cell(a), compareS1Cell(b), el("td", null, comparisonChange(a, b, "S1", issues)));
       body.append(s1);
     }
@@ -1631,17 +1647,23 @@ function initCompare(){
     .sort((a,b) => Date.parse(a.execution_time) - Date.parse(b.execution_time) || a.run_id.localeCompare(b.run_id));
   const groupKey = run => runGroups.get(run.run_id) || "run:" + run.run_id;
   const runsFor = key => eligible.filter(r => !key || groupKey(r) === key);
-  const options = runs => runs.map(r => [r.run_id, fmtTime(r.execution_time) + " · " +
-    (groupLabels.get(groupKey(r)) || r.scenario) + " · " + r.run_id]);
+  const options = runs => runs.map(r => [r.run_id, [fmtTime(r.execution_time),
+    groupLabels.get(groupKey(r)) || r.scenario, r.hosts.join(", "), String(r.operation_id).slice(0, 8)].filter(Boolean).join(" · ")]);
   const laterThan = (a,b) => a.operation_id !== b.operation_id &&
     Date.parse(a.execution_time) > Date.parse(b.execution_time);
+  /* what the page picks by itself: a later run of the same scenario, on the same endpoint if there is one */
+  const partner = (base, runs) => {
+    const same = runs.filter(r => laterThan(r, base) && groupKey(r) === groupKey(base));
+    return same.filter(r => r.hosts.join() === base.hosts.join()).at(-1) || same.at(-1);
+  };
   const names = [...new Set(eligible.map(groupKey))].sort();
   compareOptions(scenario, [["", "All scenarios"],
     ...names.map(k => [k, groupLabels.get(k) || k])], "");
   function chooseLater(){
     const runs = runsFor(scenario.value), base = runs.find(r => r.run_id === baseline.value);
     const choices = base ? runs.filter(r => laterThan(r,base)) : [];
-    compareOptions(later, options(choices), choices.at(-1)?.run_id);
+    const preferred = base && partner(base, choices);
+    compareOptions(later, preferred || !choices.length ? options(choices) : [["", "Choose a run"], ...options(choices)], preferred?.run_id);
     later.onchange = () => renderComparison(base, choices.find(r => r.run_id === later.value));
     later.onchange();
   }
@@ -1649,7 +1671,9 @@ function initCompare(){
     const runs = runsFor(scenario.value);
     const comparable = runs.filter(base => runs.some(later => laterThan(later, base)));
     const choices = comparable.length ? comparable : runs;
-    compareOptions(baseline, options(choices), choices.at(-1)?.run_id);
+    const onSameEndpoint = base => partner(base, runs)?.hosts.join() === base.hosts.join();
+    const paired = choices.filter(base => partner(base, runs));
+    compareOptions(baseline, options(choices), (paired.filter(onSameEndpoint).at(-1) || paired.at(-1) || choices.at(-1))?.run_id);
     chooseLater();
   }
   scenario.onchange = chooseBase; baseline.onchange = chooseLater; chooseBase();
@@ -1710,6 +1734,8 @@ const hosts = [...new Set(DATA.rows.map(r => r.host).filter(Boolean))];
 const resultsContext = Array.from($("ctx").children);
 const dashboardMode = DATA.live_reports ? "Live reports · Read-only" : SERVED ? "Live console" : "Static report";
 $("sideFoot").append(el("b", null, dashboardMode), el("span", null, (DATA.live_reports ? "Opened " : "Updated ") + fmtTime(DATA.generated_at)));
+OUT.forEach(o => { const dt = el("dt"); dt.append(badge(o, 16), document.createTextNode(SHARED_LABELS[o])); $("howto").append(dt, el("dd", null, SCALE_TEXT[o])); });
+$("howto").append(el("dt", null, "SentinelOne"), el("dd", null, S1_NOTE));
 initCompare(); showView(); render(); renderRun();
 </script>
 </body>

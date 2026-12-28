@@ -12,7 +12,7 @@ const controlReports = (() => {
   function facts(pairs){
     const list = el("dl","facts");
     for (const [key,value] of pairs){
-      const dd = el("dd",key === "SHA-256" ? "reportHash" : null,value || "—");
+      const dd = el("dd",key === "SHA-256" ? "reportHash" : null,value || "Unknown");
       list.append(el("dt",null,key),dd);
     }
     return list;
@@ -117,7 +117,7 @@ const controlReports = (() => {
     const receipts = visible.flatMap(r => Object.values(r.files));
     const total = key => {
       const files = visible.map(r => r.files[key]).filter(f => f.status === "saved");
-      return files.length ? files.reduce((n,f) => n + f.rows,0) : "—";
+      return files.length ? files.reduce((n,f) => n + f.rows,0) : "None";
     };
     const totals = [
       ["Runs",visible.length],["Endpoints",endpoints(visible).length],
@@ -168,7 +168,7 @@ const controlReports = (() => {
     if (r.operation_id) title.append(el("div","small","Operation " + r.operation_id.slice(0,8)));
     if (r.issues.length) title.append(el("div","small","Check file details"));
     tr.append(title,el("td",null,r.endpoint || "Unknown"),rowCount(r.files.wazuh),rowCount(r.files.s1),
-      el("td","time",fmtTime(r.saved_at) || "—"));
+      el("td","time",fmtTime(r.saved_at) || "Unknown"));
     const action = el("td","reportAction"), button = el("button","reportLink","Details");
     button.type = "button";
     button.setAttribute("aria-expanded","false");
