@@ -249,8 +249,11 @@ def collect_window(run_dir, base, token, host, start, end, operation_id=None,
         "threat_count": len(threats),
         "skipped": skipped,
         "threats": threats,
+        # Full records too: an older threat can gain evidence in this run, and
+        # only the full record says which techniques S1 names for it.
+        "threats_outside_window": [],
         "limitations": [
-            "Only S1 threats first created in the operation window are included.",
+            "threats holds only S1 threats first created in the operation window; the host's other threats are in threats_outside_window.",
             "An older threat can gain indicators after a VM restore without creating a new threat record.",
             "Threat-associated events are saved separately; no per-ability detection score is calculated."
         ],
@@ -278,6 +281,8 @@ def collect_window(run_dir, base, token, host, start, end, operation_id=None,
             if not threat_id or threat_id in seen_host_threats:
                 continue
             seen_host_threats.add(threat_id)
+            if threat_id not in seen_threat_ids:
+                result["threats_outside_window"].append(threat)
             info = threat.get("threatInfo", {})
             summary = {"id": threat_id, "created_at": info.get("createdAt"),
                        "name": info.get("threatName"),
