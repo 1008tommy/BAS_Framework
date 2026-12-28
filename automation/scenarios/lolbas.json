@@ -1,0 +1,11 @@
+{
+  "scenario": "lolbas",
+  "name": "LOLBAS Lab",
+  "evaluation_objective": "Check what Wazuh and SentinelOne record when programs built into Windows are used to download, decode and start things.",
+  "adversary_id": "0416e682-1c11-4a34-bb90-7244bdbdad79",
+  "planner": "atomic",
+  "source": null,
+  "obfuscator": "plain-text",
+  "jitter": "2/8",
+  "expected_techniques": ["T1105", "T1140", "T1197", "T1202", "T1218.011"]
+}

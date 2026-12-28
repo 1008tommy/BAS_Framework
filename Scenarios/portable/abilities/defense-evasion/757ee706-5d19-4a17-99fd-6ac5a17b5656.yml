@@ -1,0 +1,22 @@
+- id: 757ee706-5d19-4a17-99fd-6ac5a17b5656
+  name: Decode a file with certutil
+  description: Encodes a fake note as Base64 text, then decodes it again. Based on
+    Atomic Red Team T1140 test 1.
+  tactic: defense-evasion
+  technique:
+    attack_id: T1140
+    name: Deobfuscate/Decode Files or Information
+  platforms:
+    windows:
+      psh:
+        command: 'New-Item -ItemType Directory -Force -Path C:\BASLab\LOLBAS | Out-Null;
+          Set-Content -Path C:\BASLab\LOLBAS\fake.txt -Value ''Fake note for the BAS
+          lab''; certutil.exe -f -encode C:\BASLab\LOLBAS\fake.txt C:\BASLab\LOLBAS\fake.b64;
+          certutil.exe -f -decode C:\BASLab\LOLBAS\fake.b64 C:\BASLab\LOLBAS\decoded.txt
+
+          '
+        timeout: 60
+        cleanup: 'Remove-Item C:\BASLab\LOLBAS -Recurse -Force -ErrorAction SilentlyContinue;
+          if (Test-Path C:\BASLab\LOLBAS) { exit 1 }
+
+          '

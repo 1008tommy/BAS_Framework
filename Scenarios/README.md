@@ -1,6 +1,6 @@
 # CALDERA lab scenarios
 
-The port installs nine profiles together: five small lab scenarios and four APT29 stages. The original adversary exports are in [exports](exports/). APT29 also needs compatible EMU abilities, payloads, and lab facts. [Shellcode support](../docs/shellcode.md) was explored separately and is not part of the port.
+The port installs ten profiles together: six small lab scenarios and four APT29 stages. The original adversary exports are in [exports](exports/). APT29 also needs compatible EMU abilities, payloads, and lab facts. [Shellcode support](../docs/shellcode.md) was explored separately and is not part of the port.
 
 ## Transfer all scenarios
 
@@ -27,13 +27,13 @@ Expect tag `5.3.0` and a leading space on each plugin line (`+` different commit
 
 Confirm the plugins start without errors. The install dry check also compares all 18 APT29 EMU ability files.
 
-For APT29, create the destination lab's seven facts before installing. Skip this step and omit --facts-file below if installing only the five smaller scenarios.
+For APT29, create the destination lab's seven facts before installing. Skip this step and omit --facts-file below if installing only the six smaller scenarios.
 
 ~~~bash
 ~/caldera/venv/bin/python ~/BASFramework/Scenarios/port.py facts --output ~/apt29-s1-lab-facts.yml
 ~~~
 
-Run the dry check. It checks the nine profile definitions, 18 pinned EMU abilities, plugins, and file conflicts without copying files.
+Run the dry check. It checks the ten profile definitions, 18 pinned EMU abilities, plugins, and file conflicts without copying files.
 
 ~~~bash
 ~/caldera/venv/bin/python ~/BASFramework/Scenarios/port.py install --caldera-root ~/caldera --facts-file ~/apt29-s1-lab-facts.yml
@@ -47,7 +47,7 @@ After it reports "All scenario checks passed", stop CALDERA, apply the install, 
 
 ### Verify the port
 
-1. Confirm all nine profiles appear in CALDERA. Select the new fact source for APT29 operations.
+1. Confirm all ten profiles appear in CALDERA. Select the new fact source for APT29 operations.
 2. Run the payload check, stage any [missing files](portable/README.md#payload-inventory-and-uploader-patch), and rerun it:
 
    ~~~bash
@@ -67,7 +67,7 @@ For an offline transfer, on a computer with Python 3 and PyYAML:
 python .\Scenarios\port.py package --force
 ~~~
 
-Copy Scenarios/dist/caldera-scenarios.zip to the CALDERA server. The ZIP includes the nine profiles, edited uploader, and original-server payload hashes. It excludes passwords, the PFX, and generated agents.
+Copy Scenarios/dist/caldera-scenarios.zip to the CALDERA server. The ZIP includes the ten profiles, edited uploader, and original-server payload hashes. It excludes passwords, the PFX, and generated agents.
 
 ### Install on the new CALDERA server
 
@@ -161,6 +161,27 @@ The script reports `BLOCKED` for leftover scenario artifacts, missing local comm
 - Confirm that the Windows VM can reach the CALDERA server. The portable ability uses CALDERA's `#{server}` value; the standalone adversary export contains the original lab server address and needs that address updated on a different server.
 - Confirm `C:\BASLab` exists and `C:\BASLab\delivery-test` is absent.
 - Confirm the download ability has a parser that records its output as `host.file.downloaded`. The portable ability includes this parser.
+
+## LOLBAS Lab
+
+**Profile:** [LOLBAS Lab.yaml](exports/LOLBAS%20Lab.yaml)
+
+**What it does:** Runs five harmless actions through programs that are already built into Windows, based on Atomic Red Team tests. The steps run in this order:
+
+| Program | Action | Technique |
+| --- | --- | --- |
+| `certutil` | Saves the CALDERA login page as a text file. | T1105 |
+| `certutil` | Encodes a fake note as Base64 text, then decodes it. | T1140 |
+| `bitsadmin` | Creates a paused download job named `BASLabJob` and never starts it. | T1197 |
+| `forfiles` | Starts `hostname`, which prints the computer's name. | T1202 |
+| `rundll32` | Starts `hostname`. | T1218.011 |
+
+Files stay in `C:\BASLab\LOLBAS`. Every step has a cleanup command except the `rundll32` step, which leaves nothing behind.
+
+**Before running:**
+
+- Confirm the agent supports `psh` and the Windows VM can reach the CALDERA server. No fact source or payload is needed.
+- Confirm that the `C:\BASLab\LOLBAS` directory and the `BASLabJob` download job are absent, so an earlier run cannot affect the result.
 
 ## Shellcode capability
 

@@ -1,0 +1,20 @@
+- id: 2a0c25a8-8b3b-4fb6-ae87-8f0f3f11c153
+  name: Create a download job with bitsadmin
+  description: Creates a paused background download job and never starts it. Based
+    on Atomic Red Team T1197 test 3, without its run-a-program part.
+  tactic: defense-evasion
+  technique:
+    attack_id: T1197
+    name: BITS Jobs
+  platforms:
+    windows:
+      psh:
+        command: 'New-Item -ItemType Directory -Force -Path C:\BASLab\LOLBAS | Out-Null;
+          bitsadmin.exe /create /download BASLabJob; bitsadmin.exe /addfile BASLabJob
+          ''#{server}/page.txt'' C:\BASLab\LOLBAS\bits.txt
+
+          '
+        timeout: 60
+        cleanup: 'bitsadmin.exe /cancel BASLabJob
+
+          '

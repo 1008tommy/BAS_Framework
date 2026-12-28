@@ -1,0 +1,21 @@
+- id: 2e4e0c8c-b87c-47a7-bf42-d4b936d83038
+  name: Download a page with certutil
+  description: Saves Caldera's own login page as a text file. Based on Atomic Red
+    Team T1105 test 7.
+  tactic: command-and-control
+  technique:
+    attack_id: T1105
+    name: Ingress Tool Transfer
+  platforms:
+    windows:
+      psh:
+        command: 'New-Item -ItemType Directory -Force -Path C:\BASLab\LOLBAS | Out-Null;
+          certutil.exe -urlcache -split -f ''#{server}/page.txt'' C:\BASLab\LOLBAS\page.txt
+
+          '
+        timeout: 60
+        cleanup: 'certutil.exe -urlcache ''#{server}/page.txt'' delete | Out-Null;
+          Remove-Item C:\BASLab\LOLBAS -Recurse -Force -ErrorAction SilentlyContinue;
+          if (Test-Path C:\BASLab\LOLBAS) { exit 1 }
+
+          '

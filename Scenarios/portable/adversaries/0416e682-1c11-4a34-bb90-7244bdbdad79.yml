@@ -1,0 +1,11 @@
+id: 0416e682-1c11-4a34-bb90-7244bdbdad79
+name: LOLBAS Lab
+description: Runs five harmless actions through programs that are already built into
+  Windows.
+objective: 495a9828-cab1-44dd-a0ca-66e58177d8cc
+atomic_ordering:
+- 2e4e0c8c-b87c-47a7-bf42-d4b936d83038
+- 757ee706-5d19-4a17-99fd-6ac5a17b5656
+- 2a0c25a8-8b3b-4fb6-ae87-8f0f3f11c153
+- ed7c0138-bcc1-4934-951e-c61540c11c93
+- 95f2dbe2-aa24-42a2-82f1-c7c1369de6ba

@@ -1,0 +1,74 @@
+id: 0416e682-1c11-4a34-bb90-7244bdbdad79
+name: LOLBAS Lab
+description: Runs five harmless actions through programs that are already built into Windows.
+objective: 495a9828-cab1-44dd-a0ca-66e58177d8cc
+atomic_ordering:
+- 2e4e0c8c-b87c-47a7-bf42-d4b936d83038
+- 757ee706-5d19-4a17-99fd-6ac5a17b5656
+- 2a0c25a8-8b3b-4fb6-ae87-8f0f3f11c153
+- ed7c0138-bcc1-4934-951e-c61540c11c93
+- 95f2dbe2-aa24-42a2-82f1-c7c1369de6ba
+abilities:
+ 2e4e0c8c-b87c-47a7-bf42-d4b936d83038:
+  name: Download a page with certutil
+  description: Saves Caldera's own login page as a text file. Based on Atomic Red Team T1105 test 7.
+  tactic: command-and-control
+  technique_name: "Ingress Tool Transfer"
+  technique_id: T1105
+  executors:
+   - psh:
+     platform: windows
+     command: |
+       New-Item -ItemType Directory -Force -Path C:\BASLab\LOLBAS | Out-Null; certutil.exe -urlcache -split -f '#{server}/page.txt' C:\BASLab\LOLBAS\page.txt
+     cleanup: |
+       certutil.exe -urlcache '#{server}/page.txt' delete | Out-Null; Remove-Item C:\BASLab\LOLBAS -Recurse -Force -ErrorAction SilentlyContinue; if (Test-Path C:\BASLab\LOLBAS) { exit 1 }
+ 757ee706-5d19-4a17-99fd-6ac5a17b5656:
+  name: Decode a file with certutil
+  description: Encodes a fake note as Base64 text, then decodes it again. Based on Atomic Red Team T1140 test 1.
+  tactic: defense-evasion
+  technique_name: "Deobfuscate/Decode Files or Information"
+  technique_id: T1140
+  executors:
+   - psh:
+     platform: windows
+     command: |
+       New-Item -ItemType Directory -Force -Path C:\BASLab\LOLBAS | Out-Null; Set-Content -Path C:\BASLab\LOLBAS\fake.txt -Value 'Fake note for the BAS lab'; certutil.exe -f -encode C:\BASLab\LOLBAS\fake.txt C:\BASLab\LOLBAS\fake.b64; certutil.exe -f -decode C:\BASLab\LOLBAS\fake.b64 C:\BASLab\LOLBAS\decoded.txt
+     cleanup: |
+       Remove-Item C:\BASLab\LOLBAS -Recurse -Force -ErrorAction SilentlyContinue; if (Test-Path C:\BASLab\LOLBAS) { exit 1 }
+ 2a0c25a8-8b3b-4fb6-ae87-8f0f3f11c153:
+  name: Create a download job with bitsadmin
+  description: Creates a paused background download job and never starts it. Based on Atomic Red Team T1197 test 3, without its run-a-program part.
+  tactic: defense-evasion
+  technique_name: "BITS Jobs"
+  technique_id: T1197
+  executors:
+   - psh:
+     platform: windows
+     command: |
+       New-Item -ItemType Directory -Force -Path C:\BASLab\LOLBAS | Out-Null; bitsadmin.exe /create /download BASLabJob; bitsadmin.exe /addfile BASLabJob '#{server}/page.txt' C:\BASLab\LOLBAS\bits.txt
+     cleanup: |
+       bitsadmin.exe /cancel BASLabJob
+ ed7c0138-bcc1-4934-951e-c61540c11c93:
+  name: Run a program through forfiles
+  description: Makes forfiles start hostname, which prints the PC's name. Based on Atomic Red Team T1202 test 2.
+  tactic: defense-evasion
+  technique_name: "Indirect Command Execution"
+  technique_id: T1202
+  executors:
+   - psh:
+     platform: windows
+     command: |
+       New-Item -ItemType Directory -Force -Path C:\BASLab\LOLBAS | Out-Null; Set-Content -Path C:\BASLab\LOLBAS\fake.txt -Value 'Fake note for the BAS lab'; forfiles.exe /p C:\BASLab\LOLBAS /m fake.txt /c hostname.exe
+     cleanup: |
+       Remove-Item C:\BASLab\LOLBAS -Recurse -Force -ErrorAction SilentlyContinue; if (Test-Path C:\BASLab\LOLBAS) { exit 1 }
+ 95f2dbe2-aa24-42a2-82f1-c7c1369de6ba:
+  name: Run a program through rundll32
+  description: Makes rundll32 start hostname. It leaves nothing behind, so it has no cleanup. Based on Atomic Red Team T1218.011 test 15.
+  tactic: defense-evasion
+  technique_name: "System Binary Proxy Execution: Rundll32"
+  technique_id: T1218.011
+  executors:
+   - psh:
+     platform: windows
+     command: |
+       Start-Process -FilePath rundll32.exe -ArgumentList 'url.dll,FileProtocolHandler hostname.exe' -Wait

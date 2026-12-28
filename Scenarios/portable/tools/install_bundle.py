@@ -71,8 +71,8 @@ def install(caldera_root, upgrade=False, apply=True):
     adversary_files = [path for path in all_adversaries if path.stem not in apt_profile_ids]
     source_files = sorted((HERE / "sources").glob("*.yml"))
     payload = SCENARIOS / "required-payloads" / "lab-note.ps1"
-    if (len(all_abilities) != 27 or len(all_adversaries) != 9
-            or len(ability_files) != 15 or len(adversary_files) != 5
+    if (len(all_abilities) != 32 or len(all_adversaries) != 10
+            or len(ability_files) != 20 or len(adversary_files) != 6
             or len(source_files) != 1 or not payload.is_file()):
         raise SystemExit("Bundle is incomplete; check that the correct branch was cloned")
 
@@ -137,7 +137,7 @@ def install(caldera_root, upgrade=False, apply=True):
     if remove_obsolete:
         obsolete.unlink()
     noun = "file" if copied == 1 else "files"
-    print(f"Installed {copied} {noun}; updated {replaced} known earlier bundle files; removed {int(remove_obsolete)} obsolete Defender ability; {matched} already matched. Restart CALDERA and verify the five small-lab profiles.")
+    print(f"Installed {copied} {noun}; updated {replaced} known earlier bundle files; removed {int(remove_obsolete)} obsolete Defender ability; {matched} already matched. Restart CALDERA and verify the six small-lab profiles.")
 
 
 if __name__ == "__main__":

@@ -92,7 +92,7 @@ def package(output, include_payloads, force=False):
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
-    print(f"Packaged 9 adversary profiles and 27 custom abilities: {output}")
+    print(f"Packaged 10 adversary profiles and 32 custom abilities: {output}")
     if include_payloads:
         payload_count = len(json.loads((CONFIG / "portable-payloads.json").read_text(encoding="utf-8"))["payloads"])
         print(f"Included {payload_count} edited APT29 payload; the other required payloads must be provisioned on CALDERA.")

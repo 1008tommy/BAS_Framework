@@ -19,6 +19,11 @@ CLEANUP = {
     "f0bb5f01-c06c-4f8e-8a27-475842661906",
     "1ff3f71b-ccc1-4f39-8045-0dbb8359e6b0",
     "72afaf5a-b793-4301-a791-8dff54918e4e",
+    # LOLBAS Lab: every step except the rundll32 one, which leaves nothing behind.
+    "2e4e0c8c-b87c-47a7-bf42-d4b936d83038",
+    "757ee706-5d19-4a17-99fd-6ac5a17b5656",
+    "2a0c25a8-8b3b-4fb6-ae87-8f0f3f11c153",
+    "ed7c0138-bcc1-4934-951e-c61540c11c93",
 }
 
 
@@ -29,8 +34,8 @@ def check():
     apt_profile_ids = {stage["adversary_id"] for stage in apt_manifest["stages"]}
     all_ability_paths = list((ROOT / "abilities").rglob("*.yml"))
     all_profile_paths = list((ROOT / "adversaries").glob("*.yml"))
-    assert len(all_ability_paths) == 27 and len({path.stem for path in all_ability_paths}) == 27
-    assert len(all_profile_paths) == 9 and len({path.stem for path in all_profile_paths}) == 9
+    assert len(all_ability_paths) == 32 and len({path.stem for path in all_ability_paths}) == 32
+    assert len(all_profile_paths) == 10 and len({path.stem for path in all_profile_paths}) == 10
     assert len(apt_ability_ids) == 12 and apt_ability_ids <= {path.stem for path in all_ability_paths}
     assert len(apt_profile_ids) == 4 and apt_profile_ids <= {path.stem for path in all_profile_paths}
     abilities = {}
@@ -75,8 +80,8 @@ def check():
         assert len(profile["atomic_ordering"]) == len(set(profile["atomic_ordering"])), path
         referenced.update(profile["atomic_ordering"])
         profiles.append(profile)
-    assert len(profiles) == 5, len(profiles)
-    assert len(abilities) == 15, len(abilities)
+    assert len(profiles) == 6, len(profiles)
+    assert len(abilities) == 20, len(abilities)
     assert "d8dbc446fea6514a712803194b10cb75" not in referenced | set(abilities)
     assert "84ec1290-e830-4ae2-b7b6-16adc609c23d" in referenced & set(abilities)
     external = STOCKPILE_IDS

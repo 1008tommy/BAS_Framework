@@ -1,0 +1,16 @@
+- id: 95f2dbe2-aa24-42a2-82f1-c7c1369de6ba
+  name: Run a program through rundll32
+  description: Makes rundll32 start hostname. It leaves nothing behind, so it has
+    no cleanup. Based on Atomic Red Team T1218.011 test 15.
+  tactic: defense-evasion
+  technique:
+    attack_id: T1218.011
+    name: 'System Binary Proxy Execution: Rundll32'
+  platforms:
+    windows:
+      psh:
+        command: 'Start-Process -FilePath rundll32.exe -ArgumentList ''url.dll,FileProtocolHandler
+          hostname.exe'' -Wait
+
+          '
+        timeout: 60

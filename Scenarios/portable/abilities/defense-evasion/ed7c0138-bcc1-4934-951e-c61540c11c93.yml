@@ -1,0 +1,21 @@
+- id: ed7c0138-bcc1-4934-951e-c61540c11c93
+  name: Run a program through forfiles
+  description: Makes forfiles start hostname, which prints the PC's name. Based on
+    Atomic Red Team T1202 test 2.
+  tactic: defense-evasion
+  technique:
+    attack_id: T1202
+    name: Indirect Command Execution
+  platforms:
+    windows:
+      psh:
+        command: 'New-Item -ItemType Directory -Force -Path C:\BASLab\LOLBAS | Out-Null;
+          Set-Content -Path C:\BASLab\LOLBAS\fake.txt -Value ''Fake note for the BAS
+          lab''; forfiles.exe /p C:\BASLab\LOLBAS /m fake.txt /c hostname.exe
+
+          '
+        timeout: 60
+        cleanup: 'Remove-Item C:\BASLab\LOLBAS -Recurse -Force -ErrorAction SilentlyContinue;
+          if (Test-Path C:\BASLab\LOLBAS) { exit 1 }
+
+          '
