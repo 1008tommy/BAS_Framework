@@ -284,6 +284,37 @@ def latest_runs(runs):
     return sorted(selected.values(), key=lambda run: run["run_id"])
 
 
+def scenario_key(run, scenarios):
+    """The scenario a run summary belongs to, by the same rule as cardOf in the page: adversary ID first, then exact name."""
+    profile = run["profile"] or {}
+    adversary, name = profile.get("adversary_id"), profile.get("name")
+    card = next((sp for sp in scenarios if (sp.get("adversary_id") == adversary if adversary else
+                 sp["scenario"] == run["compare_scenario"] or (name and sp.get("name") == name))), None)
+    return ("scenario:" + card["scenario"] if card else
+            "profile:" + adversary if adversary else "run:" + run["run_id"])
+
+
+def mark_latest(runs):
+    """Flag each scenario's newest execution, which is all the Results tab shows. Compare runs keeps every run.
+
+    Newest means executed last, not collected last. One operation can cover several
+    endpoints, with one run folder each, so all runs of that operation are kept."""
+    def executed(run):
+        return time_value(run["execution_time"]) or datetime.min.replace(tzinfo=timezone.utc), run["run_id"]
+
+    newest = {}
+    for run in sorted(runs, key=executed):
+        newest[run["scenario_key"]] = run
+    for run in runs:
+        latest = newest[run["scenario_key"]]
+        run["latest"] = run is latest or bool(run["operation_id"] and run["operation_id"] == latest["operation_id"])
+
+
+def latest_rows(data):
+    shown = {run["run_id"] for run in data["runs"] if run["latest"]}
+    return [row for row in data["rows"] if row["run_id"] in shown]
+
+
 def build_data(runs, scenarios, *, runs_dir=None):
     runs = latest_runs(runs)
     rows, run_summaries = [], []
@@ -338,6 +369,8 @@ def build_data(runs, scenarios, *, runs_dir=None):
             "harness_rule_ids": result.get("harness_rule_ids", []),
             "s1": run.get("s1_summary"),   # None when S1 was not collected for this run
         })
+        run_summaries[-1]["scenario_key"] = scenario_key(run_summaries[-1], scenarios)
+    mark_latest(run_summaries)
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "control": "Wazuh and SentinelOne",
@@ -436,8 +469,8 @@ def main():
     data = build_data(runs, scenarios, runs_dir=args.runs)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "index.html").write_text(render_html(data), encoding="utf-8")
-    (args.out / "navigator-wazuh.json").write_text(json.dumps(navigator_layer(data["rows"]), indent=2), encoding="utf-8")
-    (args.out / "navigator-s1.json").write_text(json.dumps(s1_navigator_layer(data["rows"]), indent=2), encoding="utf-8")
+    (args.out / "navigator-wazuh.json").write_text(json.dumps(navigator_layer(latest_rows(data)), indent=2), encoding="utf-8")
+    (args.out / "navigator-s1.json").write_text(json.dumps(s1_navigator_layer(latest_rows(data)), indent=2), encoding="utf-8")
     print(f"Dashboard: {(args.out / 'index.html').resolve()}")
     print(f"Runs: {len(data['runs'])} latest executions from {len(runs)} collections  "
           f"Scored rows: {len(data['rows'])}  Scenarios: {len(scenarios)}")
@@ -498,6 +531,7 @@ button,select,input{font:inherit}
 .phead{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:16px}
 h1{font-size:21px;line-height:1.25;margin:0;font-weight:600;letter-spacing:-.015em}
 .sub{margin:4px 0 0;color:var(--muted);font-size:13px}
+.sub a{color:var(--accent-ink)}
 .actions{display:flex;flex-wrap:wrap;gap:8px}
 .filters{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}
 select,input{font-size:13px;color:var(--ink2);background:#fff;border:1px solid var(--line);border-radius:7px;padding:7px 10px}
@@ -707,13 +741,14 @@ td.time,td.num{font-variant-numeric:tabular-nums;color:var(--ink2)}
   <main class="main"><div class="inner">
     <section class="view" id="view-results" aria-labelledby="h-results">
       <div class="phead">
-        <div><h1 id="h-results">Results</h1></div>
+        <div><h1 id="h-results">Results</h1>
+          <p class="sub">The latest run of each scenario. Older runs are in <a href="#compare">Compare runs</a>.</p></div>
         <div class="actions"><button class="btn" id="dlReport" type="button" disabled title="Select one run to export its complete report">Export run report</button><button class="btn" id="dlCsv" type="button">Export CSV</button><button class="btn" id="dlNav" type="button">Navigator: Wazuh</button><button class="btn" id="dlNavS1" type="button">Navigator: S1</button></div>
       </div>
       <div class="filters" role="group" aria-label="Filters">
         <select id="fRun" aria-label="Run"></select><select id="fScenario" aria-label="Scenario"></select>
         <select id="fTactic" aria-label="ATT&amp;CK tactic"></select><select id="fTechnique" aria-label="ATT&amp;CK technique"></select>
-        <select id="fOutcome" aria-label="Wazuh outcome"></select><select id="fS1Outcome" aria-label="SentinelOne outcome"></select>
+        <select id="fOutcome" aria-label="Outcome for Wazuh or SentinelOne" title="Shows steps where Wazuh or SentinelOne has this outcome"></select>
         <input id="search" type="search" placeholder="Search step, rule or indicator" aria-label="Search">
         <button class="btn" id="clearFilters" type="button">Clear filters</button>
       </div>
@@ -957,7 +992,7 @@ function finding(r){
     "The alert does not confirm the tested behaviour.");
   return LABELS[r.outcome] || "Not assessable";
 }
-const state = {run: "", scenario: "", tactic: "", technique: "", outcome: "", s1outcome: "", search: "", sort: "run_utc", dir: -1};
+const state = {run: "", scenario: "", tactic: "", technique: "", outcome: "", search: "", sort: "run_utc", dir: -1};
 /* The two controls shown together. key() gives the outcome that picks colour and glyph. */
 const S1_DETECTED = ["specific_detection", "generic_detection"];
 const CONTROL = {
@@ -967,12 +1002,14 @@ const CONTROL = {
 };
 const ctl = control => CONTROL[control] || CONTROL.wazuh;
 const s1Collected = r => r.s1_assessment !== "not_collected";
+// Everything on the Results tab comes from these two lists; only Compare runs reads every run.
+const LATEST_RUNS = DATA.runs.filter(r => r.latest), latestIds = new Set(LATEST_RUNS.map(r => r.run_id));
+const LATEST_ROWS = DATA.rows.filter(r => latestIds.has(r.run_id));
 // Resolve both dropdowns from the same per-run identity, not timestamped operation names.
 const runGroups = new Map(), groupLabels = new Map();
 for (const r of DATA.runs){
   const profile = r.profile || {};
-  const spec = cardOf(r);
-  const key = spec ? "scenario:" + spec.scenario : profile.adversary_id ? "profile:" + profile.adversary_id : "run:" + r.run_id;
+  const spec = cardOf(r), key = r.scenario_key;
   runGroups.set(r.run_id, key);
   groupLabels.set(key, spec?.name || profile.name || (r.scenario === r.run_id ? r.run_id : r.scenario + " · " + runLabel(r.run_id)));
 }
@@ -980,8 +1017,8 @@ const inScenario = id => !state.scenario || runGroups.get(id) === state.scenario
 const inScope = id => (!state.run || state.run === id) && inScenario(id);
 const resultScenarioName = r => groupLabels.get(runGroups.get(r.run_id)) || String(r.scenario || "");
 function syncRunFilters({narrowRuns = false} = {}){
-  const choices = narrowRuns ? DATA.runs.filter(r => inScenario(r.run_id)) : DATA.runs;
-  fill("fRun", "All runs", choices.map(r => r.run_id), runLabel);
+  const choices = narrowRuns ? LATEST_RUNS.filter(r => inScenario(r.run_id)) : LATEST_RUNS;
+  fill("fRun", "All latest runs", choices.map(r => r.run_id), runLabel);
   if (state.run && !inScenario(state.run)) state.run = "";
   $("fRun").value = state.run;
   $("fScenario").value = state.scenario;
@@ -989,11 +1026,10 @@ function syncRunFilters({narrowRuns = false} = {}){
 }
 function filtered(){
   const q = state.search.toLowerCase();
-  return DATA.rows.filter(r => inScope(r.run_id)
+  return LATEST_ROWS.filter(r => inScope(r.run_id)
     && (!state.tactic || r.tactic_norm === state.tactic) && (!state.technique || r.technique_id === state.technique)
-    && (!state.outcome || r.outcome === state.outcome)
-    && (!state.s1outcome || (state.s1outcome === "not_collected" ? !s1Collected(r)
-      : s1Collected(r) && r.s1_outcome === state.s1outcome))
+    && (!state.outcome || (state.outcome === "not_collected" ? !s1Collected(r)
+      : r.wazuh_outcome === state.outcome || (s1Collected(r) && r.s1_outcome === state.outcome)))
     && (!q || [r.ability_name, r.technique_id, r.technique_name, r.rule_ids, r.alert_mitre_ids,
       ...wazuhRules(r).map(rule => rule.description), ...(r.s1_specific_indicators || []),
       ...(r.s1_generic_indicators || [])].join(" ").toLowerCase().includes(q)));
@@ -1063,9 +1099,9 @@ function renderMatrix(rows){
   const by = {};
   rows.forEach(r => (by[r.tactic_norm] = by[r.tactic_norm] || []).push(r));
   const order = DATA.tactic_order.concat(Object.keys(by).filter(t => t && !DATA.tactic_order.includes(t)));
-  const tested = new Set(DATA.rows.map(r => r.tactic_norm));
+  const tested = new Set(LATEST_ROWS.map(r => r.tactic_norm));
   const untested = DATA.tactic_order.filter(t => !tested.has(t));
-  $("untested").textContent = DATA.rows.length && untested.length ? "No saved tests for: " + untested.map(tacticName).join(", ") : "";
+  $("untested").textContent = LATEST_ROWS.length && untested.length ? "No saved tests for: " + untested.map(tacticName).join(", ") : "";
   if (!rows.length) m.append(el("p", "muted", "No steps match the filters."));
   order.filter(t => by[t]).forEach(t => {
     const list = by[t], col = el("div", "tcol"), head = el("div", "th");
@@ -1193,12 +1229,12 @@ function renderGaps(rows){
 }
 function renderHealth(){
   const h = $("health"); h.replaceChildren();
-  const runs = DATA.runs.filter(r => inScope(r.run_id));
+  const runs = LATEST_RUNS.filter(r => inScope(r.run_id));
   if (!runs.length) { h.append(el("p", "muted", "No runs yet.")); return; }
   const at = v => v ? fmtSec(v) : "not recorded";
   runs.forEach(r => {
     const d = el("div", "item"), top = el("div", "itop"), facts = el("dl", "facts"), noise = [...new Set(r.harness_rule_ids || [])];
-    const steps = DATA.rows.filter(row => row.run_id === r.run_id);
+    const steps = LATEST_ROWS.filter(row => row.run_id === r.run_id);
     const observed = steps.filter(row => row.event_collection === "confirmed" ||
       ["detected_labelled", "detected_unlabelled", "telemetry_only"].includes(row.outcome)).length;
     const missing = steps.length - observed;
@@ -1244,7 +1280,7 @@ function fill(id, label, values, show){
   values.forEach(v => { if (!v) return; const o = el("option", null, show ? show(v) : v); o.value = v; s.append(o); });
 }
 function updateAttackFilters(){
-  const scope = DATA.rows.filter(r => inScope(r.run_id));
+  const scope = LATEST_ROWS.filter(r => inScope(r.run_id));
   const rank = t => { const n = DATA.tactic_order.indexOf(t); return n < 0 ? DATA.tactic_order.length : n; };
   const tactics = [...new Set(scope.map(r => r.tactic_norm).filter(Boolean))]
     .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
@@ -1282,8 +1318,8 @@ function cleanupContent(run){
 }
 function render(){
   $("dlReport").disabled = !state.run;
-  $("cleanupStatus").replaceChildren(cleanupContent(DATA.runs.find(r => r.run_id === state.run) ||
-    (DATA.runs.length === 1 ? DATA.runs[0] : null)));
+  $("cleanupStatus").replaceChildren(cleanupContent(LATEST_RUNS.find(r => r.run_id === state.run) ||
+    (LATEST_RUNS.length === 1 ? LATEST_RUNS[0] : null)));
   const rows = filtered();
   renderKpis(rows); renderS1Threats(rows); renderSplit(rows); renderMatrix(rows); renderTable(rows); renderGaps(rows); renderS1Gaps(rows); renderHealth();
 }
@@ -1469,7 +1505,7 @@ function showCmd(sp, chained = false, steps = null){
   setJob("wait", "Command for " + (sp.name || sp.scenario), `Run in the collector folder on the lab laptop:\n\n    python bas.py run-scenario ${files} ${flag}\n\nIt collects Wazuh and SentinelOne for each operation and rebuilds this report.`);
 }
 function lastRun(sp){
-  const runs = DATA.runs.filter(r => cardOf(r) === sp);
+  const runs = LATEST_RUNS.filter(r => cardOf(r) === sp);
   if (!runs.length) return null;
   const latest = runs.map(r => r.run_id).sort().pop();
   const rows = DATA.rows.filter(r => r.run_id === latest);
@@ -1820,11 +1856,9 @@ addEventListener("hashchange", showView);
 fill("fScenario", "All scenarios", [...groupLabels.keys()].sort((a,b) => groupLabels.get(a).localeCompare(groupLabels.get(b))),
   key => groupLabels.get(key));
 syncRunFilters();
-/* one outcome filter per control; S1 has no "no detection observed" but can be "not collected" */
-fill("fOutcome", "All Wazuh outcomes", OUT, o => "Wazuh: " + SHARED_LABELS[o]);
-fill("fS1Outcome", "All S1 outcomes", ["specific_detection", "generic_detection", "telemetry_only", "not_assessable", "not_collected"],
-  o => "S1: " + (o === "not_collected" ? "Not collected" : COMMON_LABELS[o]));
-$("fS1Outcome").onchange = e => { state.s1outcome = e.target.value; render(); };
+/* one filter for both controls: a step is listed when either control has the chosen outcome */
+fill("fOutcome", "All outcomes", [...Object.keys(COMMON_LABELS), LATEST_ROWS.some(r => !s1Collected(r)) && "not_collected"],
+  o => COMMON_LABELS[o] || "S1 not collected");
 $("fRun").onchange = e => {
   state.run = e.target.value;
   if (state.run) state.scenario = runGroups.get(state.run);
@@ -1840,8 +1874,8 @@ $("fTechnique").onchange = e => { state.technique = e.target.value; render(); };
 $("fOutcome").onchange = e => { state.outcome = e.target.value; render(); };
 $("search").oninput = e => { state.search = e.target.value; render(); };
 $("clearFilters").onclick = () => {
-  state.run = state.scenario = state.tactic = state.technique = state.outcome = state.s1outcome = state.search = "";
-  ["fOutcome", "fS1Outcome", "search"].forEach(id => { $(id).value = ""; });
+  state.run = state.scenario = state.tactic = state.technique = state.outcome = state.search = "";
+  ["fOutcome", "search"].forEach(id => { $(id).value = ""; });
   syncRunFilters(); render();
 };
 $("dlReport").onclick = () => {
@@ -1851,8 +1885,8 @@ $("dlReport").onclick = () => {
 $("dlCsv").onclick = () => download("results-combined.csv", toCsv(filtered()), "text/csv");
 $("dlNav").onclick = () => download("navigator-wazuh.json", navLayer(filtered(), "wazuh"), "application/json");
 $("dlNavS1").onclick = () => download("navigator-s1.json", navLayer(filtered(), "s1"), "application/json");
-const hosts = [...new Set(DATA.rows.map(r => r.host).filter(Boolean))];
-[["Control", DATA.control], ["Endpoint", hosts.join(", ") || "No runs yet"], ["Scored", `${plural(DATA.rows.length, "step")}, ${plural(DATA.runs.length, "run")}`]]
+const hosts = [...new Set(LATEST_ROWS.map(r => r.host).filter(Boolean))];
+[["Control", DATA.control], ["Endpoint", hosts.join(", ") || "No runs yet"], ["Scored", `${plural(LATEST_ROWS.length, "step")}, ${plural(LATEST_RUNS.length, "run")}`]]
   .forEach(([k, v]) => $("ctx").append(el("dt", null, k), el("dd", null, v)));
 const resultsContext = Array.from($("ctx").children);
 const dashboardMode = DATA.live_reports ? "Live reports · Read-only" : SERVED ? "Live console" : "Static report";

@@ -516,6 +516,47 @@ assert.deepEqual(shown, [runs[2].run_id, undefined]);
         self.assertEqual(next(r for r in data["rows"] if r["host"] == "TEST-PC")["outcome"],
                          "telemetry_only")
 
+    def test_results_use_only_the_newest_execution_of_each_scenario(self):
+        first, second = self.run_data(1, "one"), self.run_data(2, "two")
+        first["run_id"] = "20261109T120000Z-one"      # collected again later, but executed first
+        second["profile"] = {"adversary_id": "profile-a", "name": "Renamed since"}
+        other_host = copy.deepcopy(second)            # the same operation on a second endpoint
+        other_host["run_id"] += "-other"
+        other_host["meta"]["windows_host"] = "OTHER-PC"
+        discovery = self.run_data(1, "three", name="discovery")
+        unknown = [self.run_data(day, f"manual-{day}", name="manual") for day in (1, 2)]   # no card and no ID
+        specs = [dict(self.specs[0], adversary_id="profile-a"), self.specs[1]]
+        data = build_dashboard.build_data([first, second, other_host, discovery, *unknown], specs)
+        self.assertEqual({r["run_id"] for r in data["runs"] if not r["latest"]}, {first["run_id"]})
+        self.assertEqual(len(data["runs"]), 6)        # Compare runs still gets every run
+        shown = build_dashboard.latest_rows(data)
+        self.assertEqual((len(data["rows"]), len(shown)), (12, 10))
+        self.assertNotIn(first["run_id"], {r["run_id"] for r in shown})
+
+    def test_a_run_without_a_time_never_replaces_a_dated_one(self):
+        dated, undated = self.run_data(1, "one"), self.run_data(2, "two")
+        for row in undated["result"]["results"]:
+            del row["run_utc"]
+        data = build_dashboard.build_data([dated, undated], self.specs)
+        self.assertEqual({r["run_id"]: r["latest"] for r in data["runs"]},
+                         {dated["run_id"]: True, undated["run_id"]: False})
+
+    def test_saved_navigator_layers_use_the_latest_runs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for run in (self.run_data(1, "one"), self.run_data(2, "two")):
+                (root / "runs" / run["run_id"] / "results").mkdir(parents=True)
+                (root / "runs" / run["run_id"] / "results/results.json").write_text(json.dumps(run["result"]))
+                (root / "runs" / run["run_id"] / "run-metadata.json").write_text(json.dumps(run["meta"]))
+            (root / "scenarios").mkdir()
+            (root / "scenarios/file-delivery.json").write_text(json.dumps(self.specs[0]))
+            with patch("sys.argv", ["build", "--runs", str(root / "runs"), "--scenarios", str(root / "scenarios"),
+                                    "--out", str(root / "out")]):
+                build_dashboard.main()
+            layer = json.loads((root / "out/navigator-wazuh.json").read_text(encoding="utf-8"))
+            # The first run had an alert for T1105 (75); the latest one only logged it (40).
+            self.assertEqual({t["techniqueID"]: t["score"] for t in layer["techniques"]}, {"T1105": 40, "T1059.001": 40})
+
     def test_saved_cleanup_is_not_a_scored_repeat_of_the_same_ability(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder) / "run"
@@ -554,7 +595,7 @@ assert.deepEqual(shown, [runs[2].run_id, undefined]);
         for kind in ["exact", "related", "none"]:
             rows.append(dict(rows[0], ability_name=kind, technique_match=kind, outcome=(
                 "detected_unlabelled" if kind == "none" else "detected_labelled")))
-        other = self.run_data(2, "opB")
+        other = self.run_data(2, "opB", name="discovery")
         specs = [dict(self.specs[0], evaluation_objective="Review test evidence.")]
         data = build_dashboard.build_data([run, other], specs)
         script = r"""
@@ -602,8 +643,11 @@ w.close();
         runs[0]["profile"] = {"adversary_id": "profile-a"}
         for row in runs[0]["result"]["results"]:
             row["operation_name"] = "Test"
-        for row in runs[2]["result"]["results"]:
-            row.update(technique_id="T1057", tactic="discovery")
+        for row, link in zip(runs[2]["result"]["results"], ["x", "y"]):
+            row.update(technique_id="T1057", tactic="discovery", link_id=link)
+        runs[2]["result"]["results"][0]["outcome"] = "missed"
+        runs[2]["s1_by_link"] = {"x": {"s1_assessment": "s1_specific_indicator_observed"},
+                                 "y": {"s1_assessment": "s1_process_observed"}}
         data = build_dashboard.build_data(runs, specs)
         script = r"""
 const assert=require("node:assert/strict"), {JSDOM}=require("jsdom");
@@ -611,29 +655,39 @@ const {window:w}=new JSDOM(require("fs").readFileSync(0,"utf8"),{runScripts:"dan
 const get=id=>w.document.getElementById(id), opts=id=>Array.from(get(id).options,o=>o.value);
 const pick=(id,value)=>{get(id).value=value;assert.equal(get(id).value,value);get(id).dispatchEvent(new w.Event("change"));};
 const count=()=>get("tbody").querySelectorAll("tr.row").length;
-const [all,a,b,c]=opts("fRun"), delivery="scenario:file-delivery", discovery="scenario:discovery";
-assert.deepEqual(new Set(opts("fScenario")),new Set(["",delivery,discovery]));
-pick("fRun",a);
-assert.equal(get("fScenario").value,delivery);assert.deepEqual(opts("fRun"),["",a,b,c]);assert.equal(count(),2);
+const a="20261101T120000Z-one", b="20261102T120000Z-two", c="20261103T120000Z-three";
+const delivery="scenario:file-delivery", discovery="scenario:discovery";
+// Results holds the latest run of each scenario; the older run is only in Compare runs.
+assert.deepEqual(opts("fRun"),["",b,c]);assert.equal(count(),4);
+assert.match(get("ctx").textContent,/4 steps, 2 runs/);
+assert.equal(get("health").children.length,2);
+get("cmpScenario").value=delivery;get("cmpScenario").onchange();
+assert.deepEqual([opts("cmpBase"),opts("cmpLater")],[[a],[b]]);
 assert.deepEqual(new Set(opts("fScenario")),new Set(["",delivery,discovery]));
 pick("fRun",c);assert.equal(get("fScenario").value,discovery);assert.equal(get("fRun").value,c);
-assert.deepEqual(opts("fRun"),["",a,b,c]);assert.equal(count(),2);
+assert.deepEqual(opts("fRun"),["",b,c]);assert.equal(count(),2);
 assert.ok(get("tbody").querySelector("tr.row").textContent.includes("T1057"));
 pick("fRun",b);assert.equal(get("fScenario").value,delivery);
-pick("fRun","");assert.equal(get("fScenario").value,delivery);assert.equal(count(),4);
-assert.equal(get("health").children.length,2);
-pick("fTechnique","T1105");assert.equal(count(),2);
+pick("fRun","");assert.equal(get("fScenario").value,delivery);assert.equal(count(),2);
+assert.equal(get("health").children.length,1);
+pick("fTechnique","T1105");assert.equal(count(),1);
 pick("fScenario",discovery);
 assert.deepEqual(opts("fRun"),["",c]);assert.equal(get("fTechnique").value,"");assert.equal(count(),2);
-pick("fRun",c);assert.deepEqual(opts("fRun"),["",a,b,c]);assert.equal(get("fRun").value,c);
+pick("fRun",c);assert.deepEqual(opts("fRun"),["",b,c]);assert.equal(get("fRun").value,c);
 assert.deepEqual(new Set(opts("fScenario")),new Set(["",delivery,discovery]));
-pick("fScenario",delivery);assert.equal(get("fRun").value,"");assert.equal(count(),4);
-assert.deepEqual(opts("fRun"),["",a,b]);
-pick("fRun",b);pick("fScenario","");assert.deepEqual(opts("fRun"),["",a,b,c]);assert.equal(count(),6);
+pick("fScenario",delivery);assert.equal(get("fRun").value,"");assert.equal(count(),2);
+assert.deepEqual(opts("fRun"),["",b]);
+pick("fRun",b);pick("fScenario","");assert.deepEqual(opts("fRun"),["",b,c]);assert.equal(count(),4);
+// One outcome filter: a step is listed when Wazuh or S1 has the outcome.
+assert.equal(get("fS1Outcome"),null);
+assert.deepEqual(opts("fOutcome"),["","specific_detection","generic_detection","telemetry_only","no_detection_observed","not_assessable","not_collected"]);
+for(const [outcome,steps] of [["specific_detection",0],["generic_detection",1],["telemetry_only",3],
+  ["no_detection_observed",1],["not_assessable",0],["not_collected",2]]){pick("fOutcome",outcome);assert.equal(count(),steps,outcome);}
+pick("fOutcome","");assert.equal(count(),4);
 pick("fRun",c);pick("fTactic","discovery");pick("fOutcome","telemetry_only");
 get("clearFilters").click();
 for(const id of ["fScenario","fRun","fTactic","fTechnique","fOutcome"]) assert.equal(get(id).value,"");
-assert.deepEqual(opts("fRun"),["",a,b,c]);assert.equal(count(),6);w.close();
+assert.deepEqual(opts("fRun"),["",b,c]);assert.equal(count(),4);w.close();
 """
         subprocess.run(["node", "-e", script], input=build_dashboard.render_html(data), text=True, check=True)
 
