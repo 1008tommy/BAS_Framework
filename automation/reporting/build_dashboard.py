@@ -478,7 +478,8 @@ button,select,input{font:inherit}
 
 /* page */
 .main{padding:28px 36px 64px;min-width:0}
-.inner{max-width:1240px}
+/* content fills the window; only running text is held to a readable line length */
+.inner p{max-width:90ch}
 .view{display:none}
 .view.on{display:block}
 .phead{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:16px}
@@ -544,13 +545,15 @@ h2{font-size:14px;font-weight:600;margin:0}
 
 /* tactic matrix */
 .matrix{display:flex;gap:10px;overflow-x:auto;padding-bottom:6px;align-items:flex-start}
-.tcol{flex:1 0 212px;max-width:300px;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:#fff}
+.tcol{flex:1 0 212px;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:#fff}
 .tcol .th{padding:11px 12px 12px}
 .tcol .tt{font-size:12.5px;font-weight:600}
 .tcol .ts{font-size:11.5px;color:var(--muted);margin:1px 0 8px}
 .untested{margin:10px 0 0;font-size:12px;color:var(--muted)}
 .untested:empty{display:none}
-.tcard{display:block;width:100%;text-align:left;background:#fff;border:0;border-top:1px solid var(--line2);padding:9px 12px 10px;cursor:pointer;color:inherit}
+/* few tactics means wide columns, so their technique cards sit side by side */
+.tcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr))}
+.tcard{display:flex;flex-direction:column;width:100%;text-align:left;background:#fff;border:0;border-top:1px solid var(--line2);padding:9px 12px 10px;cursor:pointer;color:inherit}
 .tcard:hover{background:var(--sunken)}
 .tid{display:flex;align-items:center;gap:7px;font-weight:600;font-size:12.5px}
 .tid .more{display:inline-flex;gap:3px;margin-left:auto}
@@ -1012,7 +1015,8 @@ function renderMatrix(rows){
     const share = key => pct(list.filter(CONTROL[key].detected).length, list.length);
     head.append(el("div", "ts", `${plural(list.length, "step")} · Wazuh ${share("wazuh")}% alerts · S1 ${share("s1")}% indicators`));
     ["wazuh", "s1"].forEach(key => { const b = el("div", "tbar"); b.append(el("span", null, ctl(key).short), segBar(list, false, key)); head.append(b); });
-    const byTech = {};
+    const cards = el("div", "tcards"), byTech = {};
+    col.append(cards);
     list.forEach(r => (byTech[r.technique_id || "?"] = byTech[r.technique_id || "?"] || []).push(r));
     Object.entries(byTech).forEach(([tech, rs]) => {
       rs.sort((a, b) => String(b.run_utc).localeCompare(String(a.run_utc)));
@@ -1033,7 +1037,7 @@ function renderMatrix(rows){
         state.search = ""; $("search").value = "";
         render(); $("steps").scrollIntoView({behavior: "smooth", block: "start"});
       };
-      col.append(card);
+      cards.append(card);
     });
   });
 }
