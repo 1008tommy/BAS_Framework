@@ -203,24 +203,37 @@ def load_tactics(exports_dir):
     return tactics
 
 
+def card_folders(scenarios_dir):
+    """The cards shared in git, then the ones added on this laptop through Upload (gitignored)."""
+    scenarios_dir = Path(scenarios_dir)
+    return scenarios_dir, scenarios_dir.parent / "local" / "scenarios"
+
+
 def load_scenarios(scenarios_dir, exports_dir=EXPORTS):
     tactics = load_tactics(exports_dir)
-    specs = []
-    for path in sorted(Path(scenarios_dir).glob("*.json")):
+    specs, taken = [], set()
+    shared, local = card_folders(scenarios_dir)
+    for path in [*sorted(shared.glob("*.json")), *sorted(local.glob("*.json"))]:
         try:
             spec = json.loads(path.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
             continue
+        is_local = path.parent == local
+        keys = {("name", spec.get("scenario")), ("adversary", spec.get("adversary_id"))}
+        if is_local and keys & taken:
+            continue   # the same scenario has since arrived through git; that card wins
+        taken |= keys
         specs.append({"scenario": spec.get("scenario"), "name": spec.get("name"),
                       "adversary_id": spec.get("adversary_id"),
-                      "tactics": tactics.get(spec.get("adversary_id"), []),
+                      "tactics": tactics.get(spec.get("adversary_id")) or spec.get("tactics") or [],
+                      "local": is_local,
                       "evaluation_objective": spec.get("evaluation_objective"),
                       "expected_techniques": spec.get("expected_techniques", []),
                       "target_host": spec.get("target_host"),
                       "target_group": spec.get("target_group"),
                       "chain_steps": spec.get("chain_steps", []),
                       "launch_note": spec.get("launch_note"),
-                      "file": f"scenarios/{path.name}"})
+                      "file": f"{'local/' if is_local else ''}scenarios/{path.name}"})
     return specs
 
 
@@ -631,6 +644,24 @@ td.time,td.num{font-variant-numeric:tabular-nums;color:var(--ink2)}
 .scard .act details{margin-top:8px}
 .scard .act summary{cursor:pointer;font-size:12px;color:var(--ink2)}
 .scard .act details .btn{margin-top:8px}
+.drop{display:block;border:1.5px dashed #d8cfd4;border-radius:9px;padding:20px;text-align:center;color:var(--ink2);cursor:pointer}
+.drop:hover,.drop.over{border-color:var(--accent);background:var(--sunken)}
+.drop:focus-within{outline:2px solid var(--accent);outline-offset:1px}
+.drop b{font-weight:600;color:var(--accent-ink)}
+.drop input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.drop+.small{margin:8px 0 0}
+.upline{display:flex;align-items:flex-start;gap:8px;margin:8px 0 0;font-size:13px;color:var(--ink2);overflow-wrap:anywhere}
+.upline:empty{display:none}
+.upline .ico{margin-top:2px}
+#upPreview{margin-top:16px}
+#upPreview:empty{display:none}
+#upPreview h3{margin:0;font-size:14px;font-weight:600}
+#upPreview th{cursor:auto}
+#upPreview .tablewrap{margin:12px 0}
+#upPreview td:last-child{white-space:nowrap}
+#upPreview .actions{margin-top:10px}
+#upPreview summary{cursor:pointer;color:var(--accent-ink);width:max-content}
+#upPreview .evid{margin:4px 0 8px;max-height:260px;overflow:auto}
 .jobstate{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--ink2)}
 #log{margin:0;background:var(--sunken);border:1px solid var(--line2);border-radius:8px;padding:12px 14px;max-height:440px;overflow:auto;font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-size:12.5px;line-height:1.55;color:var(--ink2);white-space:pre-wrap}
 .lognote{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px;font-size:13px;color:var(--ink2)}
@@ -739,6 +770,13 @@ td.time,td.num{font-variant-numeric:tabular-nums;color:var(--ink2)}
         <div class="ph"><h2>Scenarios</h2><span class="hint">One scenario at a time</span></div>
         <div class="scn" id="scn"></div>
       </section>
+      <section class="panel" id="upPanel" hidden>
+        <div class="ph"><h2>Add a scenario</h2></div>
+        <label class="drop" id="upDrop"><input type="file" id="upFile" accept=".yaml,.yml"><span><b>Choose a Caldera adversary YAML</b> or drop it here</span></label>
+        <p class="small">Any payload files the scenario needs must already be on Caldera.</p>
+        <p class="upline" id="upNote" role="status"></p>
+        <div id="upPreview"></div>
+      </section>
       <section class="panel">
         <div class="ph"><h2>Activity</h2><span class="jobstate" id="jobState"></span></div>
         <pre id="log" hidden></pre>
@@ -828,9 +866,13 @@ const TACTICS = {"reconnaissance": "Reconnaissance", "resource-development": "Re
   "credential-access": "Credential Access", "discovery": "Discovery", "lateral-movement": "Lateral Movement", "collection": "Collection",
   "command-and-control": "Command and Control", "exfiltration": "Exfiltration", "impact": "Impact"};
 const tacticName = t => TACTICS[t] || String(t || "unknown").replace(/-/g, " ");
-/* operation names are "<scenario>-<UTC stamp>"; show the scenario's own name */
-const specFor = op => (DATA.scenarios || []).find(sp => sp.scenario && String(op || "").startsWith(sp.scenario + "-"));
-const scenarioName = op => { const sp = specFor(op); return sp ? (sp.name || sp.scenario) : String(op || ""); };
+/* The card a run belongs to: by adversary ID, or by exact name when the run saved no ID.
+   Never by the start of a name, or a run of "thief-lab-v2" would also show under "thief-lab". */
+const cardOf = run => {
+  const id = run.profile?.adversary_id, name = run.profile?.name;
+  return DATA.scenarios.find(id ? sp => sp.adversary_id === id
+    : sp => sp.scenario === run.compare_scenario || (name && sp.name === name));
+};
 const runLabel = id => { const m = /^(\d{8}T\d{6})\d*Z-(\w+)(?:-(.+))?$/.exec(id || "");
   return m ? [fmtStamp(m[1] + "Z"), m[2], m[3]].filter(Boolean).join(" · ") : String(id || ""); };
 /* Every outcome has a glyph as well as a colour, so no outcome depends on colour alone:
@@ -929,15 +971,14 @@ const s1Collected = r => r.s1_assessment !== "not_collected";
 const runGroups = new Map(), groupLabels = new Map();
 for (const r of DATA.runs){
   const profile = r.profile || {};
-  const spec = profile.adversary_id ? DATA.scenarios.find(s => s.adversary_id === profile.adversary_id)
-    : DATA.scenarios.find(s => s.scenario === r.compare_scenario || (profile.name && s.name === profile.name));
+  const spec = cardOf(r);
   const key = spec ? "scenario:" + spec.scenario : profile.adversary_id ? "profile:" + profile.adversary_id : "run:" + r.run_id;
   runGroups.set(r.run_id, key);
   groupLabels.set(key, spec?.name || profile.name || (r.scenario === r.run_id ? r.run_id : r.scenario + " · " + runLabel(r.run_id)));
 }
 const inScenario = id => !state.scenario || runGroups.get(id) === state.scenario;
 const inScope = id => (!state.run || state.run === id) && inScenario(id);
-const resultScenarioName = r => groupLabels.get(runGroups.get(r.run_id)) || scenarioName(r.scenario);
+const resultScenarioName = r => groupLabels.get(runGroups.get(r.run_id)) || String(r.scenario || "");
 function syncRunFilters({narrowRuns = false} = {}){
   const choices = narrowRuns ? DATA.runs.filter(r => inScenario(r.run_id)) : DATA.runs;
   fill("fRun", "All runs", choices.map(r => r.run_id), runLabel);
@@ -1278,7 +1319,7 @@ function download(name, text, type){ const u = URL.createObjectURL(new Blob([tex
 /* Build a standalone, printable document for both controls. Run data is inserted only as text nodes. */
 function runReport(run){
   const rows = DATA.rows.filter(r => r.run_id === run.run_id);
-  const spec = DATA.scenarios.find(s => s.scenario === run.compare_scenario);
+  const spec = cardOf(run);
   const doc = document.implementation.createHTMLDocument("Run findings: " + run.run_id);
   doc.documentElement.lang = "en";
   const meta = doc.createElement("meta"); meta.setAttribute("charset","utf-8"); doc.head.prepend(meta);
@@ -1428,8 +1469,7 @@ function showCmd(sp, chained = false, steps = null){
   setJob("wait", "Command for " + (sp.name || sp.scenario), `Run in the collector folder on the lab laptop:\n\n    python bas.py run-scenario ${files} ${flag}\n\nIt collects Wazuh and SentinelOne for each operation and rebuilds this report.`);
 }
 function lastRun(sp){
-  const runs = DATA.runs.filter(r => r.profile?.adversary_id === sp.adversary_id ||
-    String(r.scenario || "").startsWith(sp.scenario + "-"));
+  const runs = DATA.runs.filter(r => cardOf(r) === sp);
   if (!runs.length) return null;
   const latest = runs.map(r => r.run_id).sort().pop();
   const rows = DATA.rows.filter(r => r.run_id === latest);
@@ -1498,12 +1538,88 @@ function renderScenarios(){
     const single = el("button", SERVED ? "btn pri launch" : "btn", SERVED ? "Launch" : "Show command");
     single.type = "button"; single.onclick = () => SERVED ? launch(sp) : showCmd(sp); act.append(single);
     card.append(el("h3", null, sp.name || sp.scenario));
+    if (sp.local) card.append(el("div", "small", "Added on this laptop"));
     if (sp.target_host) card.append(el("div", "small", `Endpoint: ${sp.target_host} · Caldera group ${sp.target_group}`));
     if (sp.launch_note) card.append(el("p", "small", sp.launch_note));
     if (tags.childElementCount) card.append(tags);
     card.append(pills, last, act);
     wrap.append(card);
   });
+}
+
+/* Upload: preview a Caldera adversary YAML, then add it. The server checks the file both times.
+   Everything from the file or from Caldera goes in as text, never as markup. */
+let upTurn = 0;   // a newer file replaces an older preview that is still loading
+function upNote(kind, text){ $("upNote").replaceChildren(...(text ? [icon(kind), el("span", null, text)] : [])); }
+async function postScenario(action, yaml){
+  const r = await fetch("api/scenario/" + action, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({yaml})});
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+  return j;
+}
+function uploadStep(step, index){
+  const row = el("tr"), what = el("td"), tech = el("td", null, step.technique_id || "None"), more = el("details");
+  what.append(el("div", "strong", step.name));
+  if (step.description) what.append(el("div", "small", step.description));
+  more.append(el("summary", "small", "Show command"));
+  step.shells.forEach(s => {
+    more.append(el("div", "small", `${s.shell} on ${s.platform}${s.timeout ? ` · stops after ${s.timeout} s` : ""}`), el("pre", "evid", s.command));
+    if (s.cleanup.length) more.append(el("div", "small", "Cleanup"), el("pre", "evid", s.cleanup.join("\n")));
+    else more.append(el("div", "small", "No cleanup command"));
+    if (s.payloads.length) more.append(el("div", "small", "Payload files: " + s.payloads.join(", ")));
+    const passes = s.parsers.flatMap(p => p.parserconfigs.map(c => c.source));
+    if (passes.length) more.append(el("div", "small", "Passes on to later steps: " + passes.join(", ")));
+  });
+  what.append(more); tech.append(el("div", "small", step.technique_name));
+  row.append(el("td", "num", index + 1), what, tech, el("td", null, tacticName(step.tactic)),
+    el("td", null, step.on_caldera ? "Already there" : "Will be added"));
+  return row;
+}
+function uploadPreview(found, yaml){
+  const box = el("div"), table = el("table"), head = el("tr"), body = el("tbody"), thead = el("thead"), wrap = el("div", "tablewrap"), act = el("div", "actions");
+  box.append(el("h3", null, found.name));
+  if (found.description) box.append(el("p", "sub", found.description));
+  found.warnings.forEach(text => { const line = el("p", "upline"); line.append(icon("warn"), el("span", null, text)); box.append(line); });
+  ["#", "Step", "Technique", "Tactic", "On Caldera"].forEach(title => { const th = el("th", null, title); th.scope = "col"; head.append(th); });
+  body.append(...found.steps.map(uploadStep));
+  thead.append(head); table.append(thead, body); wrap.append(table);
+  const add = el("button", "btn pri launch", "Add scenario"), cancel = el("button", "btn", "Cancel");
+  add.type = cancel.type = "button"; add.disabled = polling !== null;
+  add.onclick = () => addUpload(yaml, add);
+  cancel.onclick = () => { upTurn++; upNote(); $("upPreview").replaceChildren(); };
+  act.append(add, cancel);
+  box.append(wrap, el("p", "sub", "These commands will run on the test PC. Read them before you add the scenario."), act);
+  return box;
+}
+async function previewUpload(file){
+  if (!file) return;
+  const turn = ++upTurn;
+  $("upPreview").replaceChildren();
+  if (file.size > 1e6) { upNote("bad", "This file is over 1 MB, which is too large for a scenario"); return; }
+  upNote("wait", `Checking ${file.name} against Caldera`);
+  try {
+    const yaml = await file.text(), {preview} = await postScenario("preview", yaml);
+    if (turn !== upTurn) return;
+    upNote(); $("upPreview").append(uploadPreview(preview, yaml));
+  } catch (e) { if (turn === upTurn) upNote("bad", e.message); }
+}
+async function addUpload(yaml, button){
+  const turn = ++upTurn;
+  button.disabled = true; upNote("wait", "Adding the scenario to Caldera");
+  try {
+    const j = await postScenario("add", yaml);
+    DATA.scenarios = j.scenarios; renderScenarios();
+    if (turn !== upTurn) return;
+    $("upPreview").replaceChildren(); upNote("ok", `${j.added} was added. Its card is in the list above.`);
+  } catch (e) { if (turn === upTurn) { upNote("bad", e.message); button.disabled = false; } }
+}
+function initUpload(){
+  const drop = $("upDrop"), input = $("upFile");
+  $("upPanel").hidden = false;
+  input.onchange = () => { previewUpload(input.files[0]); input.value = ""; };   // so the same file can be chosen again
+  drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+  drop.ondragleave = () => drop.classList.remove("over");
+  drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); previewUpload(e.dataTransfer.files[0]); };
 }
 function renderRun(){
   if (DATA.live_reports){
@@ -1521,6 +1637,7 @@ function renderRun(){
     setJob("wait", "Idle", "");
     return;
   }
+  initUpload();
   $("recheck").onclick = () => preflight();
   preflight();
   if (DATA.active_job) follow(DATA.active_job);

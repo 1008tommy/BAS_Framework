@@ -293,7 +293,9 @@ class DashboardLaunchTests(unittest.TestCase):
         body = json.dumps(data or {"scenario": "discovery"}).encode()
         handler = object.__new__(serve_dashboard.Handler)
         handler.path = "/api/launch"
-        handler.headers = {"Content-Length": str(len(body))}
+        handler.server = SimpleNamespace(server_port=8787)
+        handler.headers = {"Content-Length": str(len(body)), "Content-Type": "application/json",
+                           "Host": "127.0.0.1:8787", "Origin": "http://127.0.0.1:8787"}
         handler.rfile = io.BytesIO(body)
         responses = []
         handler._send = lambda code, payload, ctype="application/json": responses.append((code, payload))
@@ -592,6 +594,54 @@ for(const id of ["fScenario","fRun","fTactic","fTechnique","fOutcome"]) assert.e
 assert.deepEqual(opts("fRun"),["",a,b,c]);assert.equal(count(),6);w.close();
 """
         subprocess.run(["node", "-e", script], input=build_dashboard.render_html(data), text=True, check=True)
+
+    def test_a_run_belongs_to_its_own_card_only(self):
+        """A run of thief-lab-v2 must not show under thief-lab, which its name starts with."""
+        if not shutil.which("node") or subprocess.run(
+                ["node", "-e", "require.resolve('jsdom')"], capture_output=True).returncode:
+            self.skipTest("Install jsdom for the optional dashboard interaction test")
+        specs = [{"scenario": "thief-lab", "name": "Thief-Lab", "adversary_id": "one"},
+                 {"scenario": "thief-lab-v2", "name": "Thief Lab v2", "adversary_id": "two"},
+                 {"scenario": "discovery", "name": "Discovery", "adversary_id": "three"},
+                 {"scenario": "no-id", "name": "Card without an ID"}]
+        by_id = self.run_data(1, "a", name="thief-lab-v2")
+        by_id["profile"] = {"adversary_id": "two", "name": "Thief-Lab"}   # the ID decides, not the name
+        by_name = self.run_data(2, "b", name="discovery")                 # an older run that saved no ID
+        data = build_dashboard.build_data([by_id, by_name], specs)
+        script = r"""
+const assert=require("node:assert/strict"), {JSDOM}=require("jsdom");
+const {window:w}=new JSDOM(require("fs").readFileSync(0,"utf8"),{runScripts:"dangerously",pretendToBeVisual:true});
+const last=i=>w.eval(`(lastRun(DATA.scenarios[${i}])||[{}])[0].run_id||"none"`);
+assert.equal(last(0),"none");
+assert.equal(last(1),"20261101T120000Z-a");
+assert.equal(last(2),"20261102T120000Z-b");
+assert.equal(last(3),"none");
+const names=Array.from(w.document.getElementById("fScenario").options,o=>o.textContent);
+assert.deepEqual(names,["All scenarios","Discovery","Thief Lab v2"]);w.close();
+"""
+        subprocess.run(["node", "-e", script], input=build_dashboard.render_html(data), text=True, check=True)
+
+    def test_upload_preview_shows_commands_as_text(self):
+        if not shutil.which("node") or subprocess.run(
+                ["node", "-e", "require.resolve('jsdom')"], capture_output=True).returncode:
+            self.skipTest("Install jsdom for the optional dashboard interaction test")
+        script = r"""
+const assert=require("node:assert/strict"), {JSDOM}=require("jsdom");
+const {window:w}=new JSDOM(require("fs").readFileSync(0,"utf8"),{runScripts:"dangerously",pretendToBeVisual:true});
+assert.equal(w.document.getElementById("upPanel").hidden,true);   // a saved copy can't upload
+const shell={shell:"psh",platform:"windows",command:"<img src=x onerror=alert(1)>",timeout:120,cleanup:["Remove-Item x"],
+  payloads:["note.ps1"],parsers:[{module:"m",parserconfigs:[{source:"host.file.path"}]}]};
+const step={name:"<b>Find</b>",description:"",tactic:"collection",technique_id:"T1005",technique_name:"Data",on_caldera:false,shells:[shell]};
+const box=w.uploadPreview({name:"Lab",description:"",warnings:["This scenario won't clean up after itself."],
+  steps:[step,{...step,on_caldera:true,shells:[{...shell,cleanup:[],payloads:[],parsers:[],timeout:null}]}]},"yaml");
+assert.equal(box.querySelectorAll("img,b").length,0);
+const text=box.textContent;
+for(const part of ["<b>Find</b>","<img src=x onerror=alert(1)>","stops after 120 s","Remove-Item x","Payload files: note.ps1",
+  "Passes on to later steps: host.file.path","No cleanup command","Will be added","Already there","won't clean up"]) assert.ok(text.includes(part),part);
+assert.deepEqual(Array.from(box.querySelectorAll("button"),b=>b.textContent),["Add scenario","Cancel"]);w.close();
+"""
+        page = build_dashboard.render_html(build_dashboard.build_data([], []))
+        subprocess.run(["node", "-e", script], input=page, text=True, check=True)
 
     def test_offline_compare_controls(self):
         # Optional: Node with jsdom exercises the actual embedded dashboard script offline.

@@ -31,6 +31,7 @@ import collection.collect_s1 as collect_s1
 from collection.caldera_api import Caldera
 from collection.collect_controls import reachable
 from collection.run_scenario import check_target, load_spec
+from collection.scenario_upload import MAX_BYTES, add_scenario, preview_scenario, read_scenario
 
 HERE = Path(__file__).resolve().parents[1]
 RUNS = HERE / "runs"
@@ -40,6 +41,7 @@ CONFIG = HERE / "config.json"
 LOGS = None  # set by main(); finished job logs are written there
 JOBS = {}
 JOB_LOCK = threading.Lock()
+UPLOAD_LOCK = threading.Lock()  # one scenario is added at a time
 
 
 def latest_job(running_only=False):
@@ -170,9 +172,15 @@ def valid_scenarios():
     return {s["scenario"] for s in bd.load_scenarios(SCENARIOS) if s.get("scenario")}
 
 
+def card_path(scenario):
+    """A scenario's card file: one from git, or one added on this laptop through Upload."""
+    shared, local = (folder / f"{scenario}.json" for folder in bd.card_folders(SCENARIOS))
+    return local if local.is_file() and not shared.is_file() else shared
+
+
 def selected_specs(scenario, chained=False, steps=None):
     """Resolve an ordered APT29 subset or a single ordinary scenario."""
-    spec = load_spec(SCENARIOS / f"{scenario}.json")
+    spec = load_spec(card_path(scenario))
     names = [scenario]
     if chained or steps is not None:
         following = spec.get("chain_steps")
@@ -190,14 +198,14 @@ def selected_specs(scenario, chained=False, steps=None):
             names = steps
         else:
             names = ordered
-    return [load_spec(SCENARIOS / f"{name}.json") for name in names]
+    return [load_spec(card_path(name)) for name in names]
 
 
 def scenario_command(scenario, chained=False, steps=None):
     """Build a launch command from validated local scenario specs."""
     specs = selected_specs(scenario, chained=chained, steps=steps)
     command = [sys.executable, str(HERE / "bas.py"), "run-scenario"]
-    command.extend(str(SCENARIOS / f"{spec['scenario']}.json") for spec in specs)
+    command.extend(str(card_path(spec["scenario"])) for spec in specs)
     command.extend(("--config", str(CONFIG),
                     "--collect-after-all" if (chained or steps is not None) else "--collect"))
     return command
@@ -261,17 +269,84 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send(404, b'{"error":"not found"}')
 
+    def _from_this_page(self):
+        """Whether the dashboard's own page sent this. Any site open in the browser can send a request
+        to localhost, but the browser always adds the Origin of the page that sent it."""
+        host = self.headers.get("Host", "")
+        port = self.server.server_port
+        return (host in (f"127.0.0.1:{port}", f"localhost:{port}")
+                and self.headers.get("Origin") == f"http://{host}"
+                and self.headers.get("Content-Type", "").split(";")[0].strip() == "application/json")
+
+    def _body(self):
+        """The request's body, or None when it is too large. It is always read to the end, because
+        Windows resets the connection, and loses the answer, when part of a request is left unread."""
+        left = int(self.headers.get("Content-Length", 0))
+        fits, chunks = left <= 2 * MAX_BYTES, []   # JSON makes the uploaded text longer
+        while left > 0 and (chunk := self.rfile.read(min(left, 65536))):
+            left -= len(chunk)
+            if fits:
+                chunks.append(chunk)
+        return b"".join(chunks) if fits else None
+
     def do_POST(self):
-        if urlparse(self.path).path != "/api/launch":
-            return self._send(404, b'{"error":"not found"}')
-        length = int(self.headers.get("Content-Length", 0))
         try:
-            request = json.loads(self.rfile.read(length) or b"{}")
-            scenario = request.get("scenario")
-            chained = request.get("chained", False)
-            steps = request.get("steps")
+            body = self._body()
+        except ValueError:
+            return self._send(400, b'{"error":"bad request"}')
+        action = {"/api/launch": self._launch,
+                  "/api/scenario/preview": self._preview_scenario,
+                  "/api/scenario/add": self._add_scenario}.get(urlparse(self.path).path)
+        if action is None:
+            return self._send(404, b'{"error":"not found"}')
+        if not self._from_this_page():
+            return self._send(403, b'{"error":"Only the dashboard page itself can do this"}')
+        if body is None:
+            return self._send(413, b'{"error":"This file is too large for a scenario"}')
+        try:
+            request = json.loads(body or b"{}")
+            if not isinstance(request, dict):
+                raise ValueError
         except ValueError:
             return self._send(400, b'{"error":"bad json"}')
+        action(request)
+
+    def _uploaded(self, request, use):
+        """Read the uploaded YAML, then pass it on with a Caldera client and the current cards."""
+        try:
+            if not isinstance(request.get("yaml"), str):
+                raise ValueError("No file was sent")
+            scenario = read_scenario(request["yaml"])
+            if not CONFIG.is_file():
+                return self._send(503, b'{"error":"config.json is missing; copy and edit config.example.json first"}')
+            config = json.loads(CONFIG.read_text(encoding="utf-8-sig"))
+            client = Caldera(config["caldera_url"], os.environ.get("BAS_CALDERA_KEY", ""))
+            answer = use(client, scenario, bd.load_scenarios(SCENARIOS))
+        except (OSError, ValueError) as error:
+            return self._send(400, json.dumps({"error": str(error)}).encode())
+        self._send(200, json.dumps(answer).encode())
+
+    def _preview_scenario(self, request):
+        """Reads from Caldera only."""
+        self._uploaded(request, lambda *found: {"preview": preview_scenario(*found)})
+
+    def _add_scenario(self, request):
+        def add(client, scenario, cards):
+            card = add_scenario(client, scenario, bd.card_folders(SCENARIOS)[1], cards)
+            return {"added": card["name"], "scenarios": bd.load_scenarios(SCENARIOS)}
+        if latest_job(running_only=True):
+            return self._send(409, b'{"error":"A scenario is running. Add this one when it has finished"}')
+        if not UPLOAD_LOCK.acquire(blocking=False):
+            return self._send(409, b'{"error":"Another scenario is being added"}')
+        try:
+            self._uploaded(request, add)
+        finally:
+            UPLOAD_LOCK.release()
+
+    def _launch(self, request):
+        scenario = request.get("scenario")
+        chained = request.get("chained", False)
+        steps = request.get("steps")
         if scenario not in valid_scenarios():
             return self._send(400, json.dumps({"error": f"unknown scenario {scenario!r}"}).encode())
         if not isinstance(chained, bool):

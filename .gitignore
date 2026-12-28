@@ -21,6 +21,9 @@ config.json
 *.p12
 known_hosts
 
+# Scenario cards added on this laptop through the dashboard's Upload
+automation/local/
+
 # Collected evidence and generated results
 runs/
 results/
