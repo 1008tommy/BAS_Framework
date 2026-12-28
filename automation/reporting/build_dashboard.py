@@ -1728,18 +1728,21 @@ function renderComparison(base, later){
     note.textContent = "Choose two runs. If a scenario has only one run, run it again to compare.";
     return;
   }
+  if (runGroups.get(base.run_id) !== runGroups.get(later.run_id)){
+    $("cmpPanel").hidden = true;
+    note.textContent = "Choose two executions of the same scenario.";
+    return;
+  }
   const issues = [];
   for (const [label, run] of [["Earlier run",base],["Later run",later]]){
     const health = compareIssues(run);
     if (health.length) issues.push(label + ": " + health.join(", ") + ".");
   }
-  const sameScenario = runGroups.get(base.run_id) === runGroups.get(later.run_id);
-  if (!sameScenario) issues.push("These are different scenarios, so their steps are listed but not compared.");
   if (base.hosts.length !== 1 || later.hosts.length !== 1 || base.hosts[0] !== later.hosts[0])
     issues.push("Endpoint differs or is unknown (" + (base.hosts.join(", ") || "unknown") + " / " + (later.hosts.join(", ") || "unknown") + ").");
   note.textContent = issues.length ? issues.join(" ") : "Both runs were on " + base.hosts[0] + ".";
-  const left = compareSteps(DATA.rows.filter(r => r.run_id === base.run_id), sameScenario ? "" : base.run_id);
-  const right = compareSteps(DATA.rows.filter(r => r.run_id === later.run_id), sameScenario ? "" : later.run_id);
+  const left = compareSteps(DATA.rows.filter(r => r.run_id === base.run_id), "");
+  const right = compareSteps(DATA.rows.filter(r => r.run_id === later.run_id), "");
   for (const key of new Set([...left.keys(), ...right.keys()])){
     const a = left.get(key) || [], b = right.get(key) || [], sample = a[0] || b[0];
     const step = el("th", null, sample.ability_name || "Unnamed step"), withS1 = [...a, ...b].some(s1Collected);
@@ -1774,13 +1777,16 @@ function initCompare(){
     return same.filter(r => r.hosts.join() === base.hosts.join()).at(-1) || same.at(-1);
   };
   const names = [...new Set(eligible.map(groupKey))].sort();
-  compareOptions(scenario, [["", "All scenarios"],
-    ...names.map(k => [k, groupLabels.get(k) || k])], "");
+  const paired = eligible.filter(later => eligible.some(base =>
+    groupKey(base) === groupKey(later) && laterThan(later, base)));
+  const initial = paired.length ? groupKey(paired.at(-1)) :
+    eligible.length ? groupKey(eligible.at(-1)) : "";
+  compareOptions(scenario, names.map(k => [k, groupLabels.get(k) || k]), initial);
   function chooseLater(){
     const runs = runsFor(scenario.value), base = runs.find(r => r.run_id === baseline.value);
     const choices = base ? runs.filter(r => laterThan(r,base)) : [];
     const preferred = base && partner(base, choices);
-    compareOptions(later, preferred || !choices.length ? options(choices) : [["", "Choose a run"], ...options(choices)], preferred?.run_id);
+    compareOptions(later, options(choices), preferred?.run_id);
     later.onchange = () => renderComparison(base, choices.find(r => r.run_id === later.value));
     later.onchange();
   }

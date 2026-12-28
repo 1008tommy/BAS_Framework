@@ -447,6 +447,48 @@ class CompareRunsTests(unittest.TestCase):
                 "collection_complete": complete, "archive_collection_status": "success"},
                 "result": {"results": rows}}
 
+    def test_compare_picker_only_pairs_the_same_scenario(self):
+        if not shutil.which("node"):
+            self.skipTest("Node is required for the embedded JavaScript picker check")
+        runs = [self.run_data(1, "first"), self.run_data(2, "second"),
+                self.run_data(3, "third", name="discovery")]
+        data = build_dashboard.build_data(runs, self.specs)
+        source = Path(build_dashboard.__file__).read_text(encoding="utf-8")
+        picker = (source[source.index("function compareOptions("):source.index("function compareIssues(")]
+                  + source[source.index("function initCompare("):source.index("/*__REPORT_CODE__*/")])
+        script = r"""
+const assert = require("node:assert/strict"), vm = require("node:vm"), fs = require("node:fs");
+const {picker, runs} = JSON.parse(fs.readFileSync(0, "utf8"));
+class Select {
+  constructor(){ this.options = []; this.value = ""; this.disabled = false; }
+  replaceChildren(){ this.options = []; this.value = ""; }
+  append(option){ this.options.push(option); if (this.options.length === 1) this.value = option.value; }
+}
+const selects = {cmpScenario:new Select(), cmpBase:new Select(), cmpLater:new Select()};
+const groups = new Map(runs.map(r => [r.run_id, "scenario:" + r.compare_scenario]));
+const labels = new Map([["scenario:file-delivery", "File Delivery"], ["scenario:discovery", "Discovery"]]);
+let shown;
+const context = {DATA:{runs}, runGroups:groups, groupLabels:labels,
+  $:id => selects[id], el:(_tag,_class,label) => ({textContent:label}),
+  fmtTime:value => value, renderComparison:(base,later) => {shown = [base?.run_id, later?.run_id];}};
+vm.createContext(context);
+vm.runInContext(picker, context);
+context.initCompare();
+assert.equal(selects.cmpScenario.value, "scenario:file-delivery");
+assert.ok(selects.cmpScenario.options.every(o => o.value));
+assert.equal(selects.cmpBase.value, runs[0].run_id);
+assert.deepEqual(selects.cmpLater.options.map(o => o.value), [runs[1].run_id]);
+assert.deepEqual(shown, [runs[0].run_id, runs[1].run_id]);
+selects.cmpScenario.value = "scenario:discovery";
+selects.cmpScenario.onchange();
+assert.equal(selects.cmpBase.value, runs[2].run_id);
+assert.equal(selects.cmpLater.options.length, 0);
+assert.equal(selects.cmpLater.disabled, true);
+assert.deepEqual(shown, [runs[2].run_id, undefined]);
+"""
+        subprocess.run(["node", "-e", script], input=json.dumps({"picker": picker,
+                        "runs": data["runs"]}), text=True, check=True)
+
     def test_known_scenario_and_execution_identity(self):
         r = self.run_data(1, "a")
         r["run_id"] = "recollected-later"
@@ -668,8 +710,10 @@ const get = id => window.document.getElementById(id);
 const pick = (id,v) => {const s = get(id); s.value=v; assert.equal(s.value,v); s.onchange();};
 assert.deepEqual(errors, []);
 assert.ok(get("view-compare").classList.contains("on"));
-assert.equal(get("cmpScenario").value,"");
-assert.equal(get("cmpBase").options.length,3);
+assert.equal(get("cmpScenario").value,"scenario:file-delivery");
+assert.equal(get("cmpScenario").options.length,2);
+assert.ok([...get("cmpScenario").options].every(o => o.value));
+assert.equal(get("cmpBase").options.length,2);
 // Opens on two runs of one scenario on one endpoint, not on the newest two runs of anything.
 assert.equal(get("cmpBase").value,"20261105T120000Z-opA");
 assert.equal(get("cmpLater").value,"20261102T120000Z-opB");
@@ -677,19 +721,16 @@ assert.equal(get("cmpPanel").hidden,false);
 assert.match(get("cmpNotice").textContent,/Both runs were on test-pc/);
 assert.match(get("cmpBody").textContent,/Ran successfully/);
 assert.doesNotMatch(get("view-compare").textContent,/reported_success/);
-// Without a later run of the same scenario it asks, and still allows a deliberate mixed choice.
-pick("cmpBase","20261103T120000Z-opC");
-assert.equal(get("cmpLater").value,"");
-assert.equal(get("cmpPanel").hidden,true);
-pick("cmpLater","20261104T120000Z-only");
-assert.match(get("cmpNotice").textContent,/different scenarios/);
-pick("cmpBase","20261105T120000Z-opA");
+assert.deepEqual([...get("cmpLater").options].map(o => o.value),
+  ["20261102T120000Z-opB","20261103T120000Z-opC"]);
 const changes = () => [...get("cmpBody").rows].map(r => r.lastElementChild.textContent);
 assert.deepEqual(changes(), ["Matched alert → Telemetry only","Same evidence category"]);
 pick("cmpLater","20261103T120000Z-opC");
 assert.match(get("cmpNotice").textContent,/Endpoint differs/);
 assert.match(get("cmpNotice").textContent,/collection not confirmed complete/);
 assert.deepEqual(changes(), ["Comparison limited","Only in earlier run","Only in later run"]);
+pick("cmpBase","20261102T120000Z-opB");
+assert.equal(get("cmpLater").value,"20261103T120000Z-opC");
 pick("cmpScenario","scenario:discovery");
 assert.equal(get("cmpLater").options.length,0);
 assert.ok(get("cmpLater").disabled && get("cmpPanel").hidden);

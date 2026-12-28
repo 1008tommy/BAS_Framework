@@ -1,0 +1,2 @@
+# This payload is checked against an original-server byte hash.
+Scenarios/portable/required-payloads/apt29/upload.ps1 -text
