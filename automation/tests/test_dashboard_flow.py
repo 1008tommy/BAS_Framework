@@ -707,7 +707,7 @@ class S1ThreatTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
 
-    def save(self, new=(), known=(), agent="found", finalized=True, explore=0, matched=(), named=None, older=()):
+    def save(self, new=(), known=(), agent="found", finalized=True, explore=0, matched=()):
         run = self.root / "run"
         (run / "results").mkdir(parents=True, exist_ok=True)
         window = {"window_start": "2026-12-13T12:00:00+00:00", "window_end": "2026-12-13T12:10:00+00:00",
@@ -719,16 +719,11 @@ class S1ThreatTests(unittest.TestCase):
             "s1-ability-correlation.json": {"operation_id": "op", "windows_host": "PC",
                 "s1_agent_observation_at_collection": agent, "explore_event_count": explore,
                 "new_threat_count": len(new), "results": [{"link_id": "one",
-                    "s1_assessment": "s1_technique_indicator_observed" if named else
-                        "s1_process_observed" if matched else "not_assessable",
-                    "matched_specific_indicators": ["Directory Listing"] if named else [],
-                    "indicator_techniques": [named] if named else [], "technique_match": "exact" if named else "none",
+                    "s1_assessment": "s1_process_observed" if matched else "not_assessable",
                     "matched_events": [{"event_id": "e", "s1_threat_id": i} for i in matched]}]},
-            "s1-threats.json": dict(window, threats_outside_window=older, threats=[{
-                "id": i, "raw": "PRIVATE-RAW", "threatInfo": {
-                    "createdAt": "2026-12-13T12:03:00Z", "threatName": "new.exe", "classification": "Malware",
-                    "confidenceLevel": "malicious"},
-                "indicators": [self.indicator(named)] if named else []} for i in new]),
+            "s1-threats.json": dict(window, threats=[{"id": i, "raw": "PRIVATE-RAW", "threatInfo": {
+                "createdAt": "2026-12-13T12:03:00Z", "threatName": "new.exe", "classification": "Malware",
+                "confidenceLevel": "malicious"}} for i in new]),
             "s1-threat-events.json": dict(window, collection_status="success", threats_scanned=[
                 {"id": i, "created_at": created, "name": "old.exe", "in_window_event_count": count}
                 for i, created, count in known]),
@@ -736,10 +731,6 @@ class S1ThreatTests(unittest.TestCase):
         for name, content in files.items():
             (run / name).write_text(json.dumps(content), encoding="utf-8")
         return build_dashboard.build_data(build_dashboard.load_runs(self.root), [])
-
-    @staticmethod
-    def indicator(technique):
-        return {"description": "PRIVATE-RAW", "tactics": [{"techniques": [{"name": technique}]}]}
 
     def status(self, **saved):
         return self.save(**saved)["runs"][0]["s1"]["threat"]
@@ -757,22 +748,6 @@ class S1ThreatTests(unittest.TestCase):
         self.assertEqual(threat["status"], "earlier")
         self.assertEqual([t["id"] for t in threat["threats"]], ["1"])   # the idle threat is left out
         self.assertIsNone(threat["threats"][0]["classification"])       # runs saved before it was collected
-
-    def test_threat_techniques_are_shown_but_do_not_score_a_step(self):
-        known = [("1", "2026-12-12T09:00:00Z", 5)]
-        self.assertIsNone(self.status(known=known, explore=5)["threats"][0]["techniques"])   # runs saved before this
-        data = self.save(known=known, explore=5, matched=["1"], older=[{"id": "1", "indicators": [self.indicator("T1083")]}])
-        self.assertEqual(data["runs"][0]["s1"]["threat"]["threats"][0]["techniques"], ["T1083"])
-        self.assertEqual(data["rows"][0]["s1_outcome"], "telemetry_only")
-        self.assertNotIn("PRIVATE-RAW", build_dashboard.render_html(data))
-        odd = self.status(known=known, explore=5, older=[{"id": "1", "indicators": "text"}])
-        self.assertEqual((odd["status"], odd["threats"][0]["techniques"]), ("earlier", []))
-
-    def test_specific_detection_reaches_the_row_and_its_layer(self):
-        data = self.save(new=["7"], known=[("7", "2026-12-13T12:03:00Z", 4)], explore=4, matched=["7"], named="T1083")
-        row = data["rows"][0]
-        self.assertEqual((row["s1_outcome"], row["s1_indicator_techniques"], row["s1_technique_match"]),
-                         ("specific_detection", ["T1083"], "exact"))
 
     def test_threat_raised_after_the_window_is_not_called_earlier(self):
         threat = self.status(known=[("1", "2026-12-13T12:15:00Z", 0)], explore=3, matched=["1"])
@@ -813,34 +788,6 @@ const [steps,threats] = doc.querySelectorAll("table");
 assert.equal(steps.querySelectorAll("th").length,5);
 assert.match(steps.querySelector("tbody tr").textContent,/Telemetry only.*Matched S1 events: 1/);
 assert.match(threats.querySelector("tbody tr").textContent,/new\.exe.*Malware.*malicious.*During this run/);
-w.close();
-"""
-        subprocess.run(["node", "-e", script], input=build_dashboard.render_html(data), text=True, check=True)
-
-    def test_specific_detection_is_shown_with_the_technique_s1_named(self):
-        if not shutil.which("node") or subprocess.run(
-                ["node", "-e", "require.resolve('jsdom')"], capture_output=True).returncode:
-            self.skipTest("Install jsdom for the optional offline report interaction test")
-        data = self.save(new=["7"], known=[("7", "2026-12-13T12:03:00Z", 4)], explore=4, matched=["7"], named="T1083")
-        script = r"""
-const assert = require("node:assert/strict"), {JSDOM} = require("jsdom");
-const {window:w} = new JSDOM(require("fs").readFileSync(0,"utf8"), {runScripts:"dangerously", pretendToBeVisual:true});
-const get = id => w.document.getElementById(id);
-assert.match(get("kpisS1").textContent,/linked S1 indicator1 \/ 1/);
-assert.match(get("kpisS1").textContent,/Specific detection1 \/ 1/);
-assert.match(get("gapsS1").textContent,/Every step with S1 data/);
-assert.match(get("tbody").querySelector("tr.det").textContent,/T1083 \(same as the tested T1083\)/);
-get("fRun").value="run"; get("fRun").dispatchEvent(new w.Event("change"));
-let file;
-w.download = (name,content,type) => {file={name,content,type};};
-get("dlReport").click();
-const [steps,threats] = new JSDOM(file.content).window.document.querySelectorAll("table");
-assert.match(steps.querySelector("tbody tr").textContent,/Specific detection.*S1 names T1083/);
-assert.match(threats.querySelector("tbody tr").textContent,/malicious.*T1083.*During this run/);
-get("dlCsv").click();
-const [header,line] = file.content.replace("\uFEFF","").split("\n").map(row => row.split(","));
-assert.equal(line[header.indexOf("s1_indicator_techniques")],"T1083");
-assert.equal(line[header.indexOf("s1_technique_match")],"exact");
 w.close();
 """
         subprocess.run(["node", "-e", script], input=build_dashboard.render_html(data), text=True, check=True)

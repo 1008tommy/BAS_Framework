@@ -20,10 +20,8 @@ WAZUH_OUTCOMES = {
 }
 
 S1_ASSESSMENTS = {
-    # An indicator linked to the step's process, for which S1 itself names the
-    # tested technique, or its parent or sub-technique (the rule Wazuh uses too).
-    "s1_technique_indicator_observed": "specific_detection",
-    # The same, but S1 names no technique or a different one.
+    # A process-linked behavioral indicator is a detection signal, but the
+    # threat story does not establish that S1 tagged this CALDERA technique.
     "s1_specific_indicator_observed": "generic_detection",
     "s1_generic_indicator_only": "telemetry_only",
     "s1_process_observed": "telemetry_only",
