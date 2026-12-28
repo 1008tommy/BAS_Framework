@@ -643,6 +643,99 @@ window.close();
         subprocess.run(["node", "-e", script], input=build_dashboard.render_html(data), text=True, check=True)
 
 
+class S1ThreatTests(unittest.TestCase):
+    """Whether S1 had a threat for a run, read from the saved threat files."""
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def save(self, new=(), known=(), agent="found", finalized=True, explore=0, matched=()):
+        run = self.root / "run"
+        (run / "results").mkdir(parents=True, exist_ok=True)
+        window = {"window_start": "2026-12-13T12:00:00+00:00", "window_end": "2026-12-13T12:10:00+00:00",
+                  "window_finalized": finalized}
+        files = {
+            "results/results.json": {"results": [{"link_id": "one", "host": "PC", "outcome": "telemetry_only",
+                "ability_name": "List files", "technique_id": "T1083", "run_utc": "2026-12-13T12:02:00Z"}]},
+            "run-metadata.json": {"operation_id": "op", "windows_host": "PC"},
+            "s1-ability-correlation.json": {"operation_id": "op", "windows_host": "PC",
+                "s1_agent_observation_at_collection": agent, "explore_event_count": explore,
+                "new_threat_count": len(new), "results": [{"link_id": "one",
+                    "s1_assessment": "s1_process_observed" if matched else "not_assessable",
+                    "matched_events": [{"event_id": "e", "s1_threat_id": i} for i in matched]}]},
+            "s1-threats.json": dict(window, threats=[{"id": i, "raw": "PRIVATE-RAW", "threatInfo": {
+                "createdAt": "2026-12-13T12:03:00Z", "threatName": "new.exe", "classification": "Malware",
+                "confidenceLevel": "malicious"}} for i in new]),
+            "s1-threat-events.json": dict(window, collection_status="success", threats_scanned=[
+                {"id": i, "created_at": created, "name": "old.exe", "in_window_event_count": count}
+                for i, created, count in known]),
+        }
+        for name, content in files.items():
+            (run / name).write_text(json.dumps(content), encoding="utf-8")
+        return build_dashboard.build_data(build_dashboard.load_runs(self.root), [])
+
+    def status(self, **saved):
+        return self.save(**saved)["runs"][0]["s1"]["threat"]
+
+    def test_new_threat_carries_its_details_but_no_raw_record(self):
+        data = self.save(new=["7"], known=[("7", "2026-12-13T12:03:00Z", 4)])
+        threat = data["runs"][0]["s1"]["threat"]
+        self.assertEqual(threat["status"], "new")
+        self.assertEqual({k: threat["threats"][0][k] for k in ("name", "classification", "confidence", "event_count")},
+                         {"name": "new.exe", "classification": "Malware", "confidence": "malicious", "event_count": 4})
+        self.assertNotIn("PRIVATE-RAW", build_dashboard.render_html(data))
+
+    def test_evidence_from_an_older_threat_is_not_called_new(self):
+        threat = self.status(known=[("1", "2026-12-12T09:00:00Z", 51), ("2", "2026-12-12T10:00:00Z", 0)], explore=51)
+        self.assertEqual(threat["status"], "earlier")
+        self.assertEqual([t["id"] for t in threat["threats"]], ["1"])   # the idle threat is left out
+        self.assertIsNone(threat["threats"][0]["classification"])       # runs saved before it was collected
+
+    def test_threat_raised_after_the_window_is_not_called_earlier(self):
+        threat = self.status(known=[("1", "2026-12-13T12:15:00Z", 0)], explore=3, matched=["1"])
+        self.assertEqual(threat["status"], "later")
+
+    def test_no_threat_needs_a_present_agent_and_a_finished_window(self):
+        idle = [("1", "2026-12-12T09:00:00Z", 0)]
+        self.assertEqual(self.status(known=idle), {"status": "none", "threats": []})
+        self.assertEqual(self.status(known=idle, agent="not_found")["status"], "unknown")
+        self.assertEqual(self.status(known=idle, finalized=False)["status"], "unknown")
+        self.assertEqual(self.status(known=idle, explore=5)["status"], "unknown")
+
+    def test_missing_threat_files_are_unknown_not_no_threat(self):
+        self.save()
+        (self.root / "run" / "s1-threats.json").unlink()
+        run = build_dashboard.load_runs(self.root)[0]
+        self.assertEqual(run["s1_summary"]["threat"], {"status": "unknown", "threats": []})
+
+    def test_exported_report_covers_both_controls(self):
+        if not shutil.which("node") or subprocess.run(
+                ["node", "-e", "require.resolve('jsdom')"], capture_output=True).returncode:
+            self.skipTest("Install jsdom for the optional offline report interaction test")
+        data = self.save(new=["7"], known=[("7", "2026-12-13T12:03:00Z", 4)], explore=4, matched=["7"])
+        script = r"""
+const assert = require("node:assert/strict"), {JSDOM} = require("jsdom");
+const {window:w} = new JSDOM(require("fs").readFileSync(0,"utf8"), {runScripts:"dangerously", pretendToBeVisual:true});
+const get = id => w.document.getElementById(id);
+assert.match(get("s1Threats").textContent,/S1 raised a new threat.*new\.exe.*Malware.*malicious/);
+assert.match(get("tbody").querySelector("tr.det").textContent,/new\.exe.*Malware.*ID 7/);
+get("fRun").value="run"; get("fRun").dispatchEvent(new w.Event("change"));
+let file;
+w.download = (name,html,type) => {file={name,html,type};};
+get("dlReport").click();
+const doc = new JSDOM(file.html).window.document, text = doc.body.textContent;
+assert.match(text,/Wazuh and SentinelOne/);
+assert.match(text,/S1 raised a new threat/);
+const [steps,threats] = doc.querySelectorAll("table");
+assert.equal(steps.querySelectorAll("th").length,5);
+assert.match(steps.querySelector("tbody tr").textContent,/Telemetry only.*Matched S1 events: 1/);
+assert.match(threats.querySelector("tbody tr").textContent,/new\.exe.*Malware.*malicious.*During this run/);
+w.close();
+"""
+        subprocess.run(["node", "-e", script], input=build_dashboard.render_html(data), text=True, check=True)
+
+
 class ControlReportTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

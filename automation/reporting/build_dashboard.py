@@ -91,6 +91,55 @@ def saved_cleanup(run_dir, meta):
                       for lid, value in known.items()]}
 
 
+def load_s1_threats(run_dir, linked_ids=(), explore_events=0, agent=None):
+    """Say whether S1 had a threat for this run, and list the threats that matter to it.
+
+    status is one of:
+      new      S1 created a threat inside the run window
+      earlier  no new threat, but the run's S1 evidence belongs to a threat from before the window
+      later    the same, but that threat was created after the window closed
+      none     no new threat, and no older threat gained evidence in the window
+      unknown  the saved files cannot support any of these
+    linked_ids are threats tied to a step; explore_events is the run's Explore record count;
+    agent is what the collector saw when it looked for the endpoint's S1 agent.
+    Only name, classification, confidence and times are read, never event content."""
+    try:
+        new = json.loads((run_dir / "s1-threats.json").read_text(encoding="utf-8-sig"))
+        known = json.loads((run_dir / "s1-threat-events.json").read_text(encoding="utf-8-sig"))
+        records, summaries = new["threats"], known["threats_scanned"]
+        start, end = time_value(new.get("window_start")), time_value(new.get("window_end"))
+        threats = {str(item["id"]): {
+            "id": str(item["id"]), "name": item.get("name"), "created_at": item.get("created_at"),
+            "classification": item.get("classification"), "confidence": item.get("confidence"),
+            "event_count": item.get("in_window_event_count") or 0} for item in summaries}
+        for record in records:
+            info, threat_id = record.get("threatInfo") or {}, str(record["id"])
+            threats[threat_id] = {
+                "id": threat_id, "name": info.get("threatName"), "created_at": info.get("createdAt"),
+                "classification": info.get("classification"), "confidence": info.get("confidenceLevel"),
+                "event_count": threats.get(threat_id, {}).get("event_count", 0)}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {"status": "unknown", "threats": []}
+    new_ids, linked = {str(record["id"]) for record in records}, set(linked_ids)
+    for threat in threats.values():
+        created = time_value(threat["created_at"])
+        threat["timing"] = ("new" if threat["id"] in new_ids else
+                            "unknown" if not (created and start and end) else
+                            "earlier" if created < start else "later" if created > end else "new")
+    # An older threat on the same endpoint matters only if this run added evidence to it.
+    relevant = sorted((t for t in threats.values()
+                       if t["timing"] == "new" or t["event_count"] or t["id"] in linked),
+                      key=lambda t: str(t["created_at"] or ""))
+    timings = {threat["timing"] for threat in relevant}
+    status = next((name for name in ("new", "earlier", "later") if name in timings), None)
+    if status is None:
+        # "No threat" needs an S1 agent, a finished window and a complete read, or it would be a guess.
+        complete = (known.get("collection_status") == "success" and new.get("window_finalized") is not False
+                    and agent in ("found", "multiple_matches"))
+        status = "none" if complete and not relevant and not explore_events else "unknown"
+    return {"status": status, "threats": relevant}
+
+
 def load_runs(runs_dir):
     runs = []
     for results_file in sorted(Path(runs_dir).glob("*/results/results.json")):
@@ -119,6 +168,10 @@ def load_runs(runs_dir):
                 raise ValueError("S1 and Wazuh run identities or ability links differ")
             s1_by_link = {str(row["link_id"]): row for row in s1_rows}
             s1_summary = {key: s1.get(key) for key in S1_RUN_FIELDS}
+            linked = {str(event["s1_threat_id"]) for row in s1_rows for event in row.get("matched_events") or []
+                      if isinstance(event, dict) and event.get("s1_threat_id")}
+            s1_summary["threat"] = load_s1_threats(run_dir, linked, s1.get("explore_event_count") or 0,
+                                                   s1.get("s1_agent_observation_at_collection"))
         except FileNotFoundError:
             pass
         except (OSError, ValueError, TypeError, KeyError) as error:
@@ -465,6 +518,10 @@ h2{font-size:14px;font-weight:600;margin:0}
 /* the two controls stacked so the same measure lines up: one row of tiles and one bar each */
 .klabel{margin:0 0 6px;font-size:12.5px;font-weight:600;color:var(--ink2)}
 #kpis{margin-bottom:14px}
+.threats{margin:0 0 8px;font-size:12.5px;color:var(--ink2)}
+.threats:empty{display:none}
+.threat{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px}
+.threat+.threat{margin-top:4px}
 .srow{display:grid;grid-template-columns:96px minmax(0,1fr);gap:12px;align-items:center}
 .srow+.srow{margin-top:8px}
 .slabel{font-size:13px;font-weight:600;color:var(--ink2)}
@@ -625,6 +682,7 @@ td.time,td.num{font-variant-numeric:tabular-nums;color:var(--ink2)}
       <p class="klabel">Wazuh</p>
       <div class="kpis" id="kpis"></div>
       <p class="klabel">SentinelOne</p>
+      <div class="threats" id="s1Threats"></div>
       <div class="kpis" id="kpisS1"></div>
       <section class="panel">
         <div class="ph"><h2>Outcome split</h2><span class="hint" id="splitHint"></span></div>
@@ -708,6 +766,20 @@ const S1_TEXT = {
   not_assessable: "S1 could not be assessed for this step: no threat story covered the window.",
   not_collected: "S1 was not collected for this run.",
 };
+/* Whether S1 had a threat for a run. A threat covers a whole run, so it never scores a single step. */
+const S1_THREAT = {new: "S1 raised a new threat", earlier: "S1 evidence comes from an earlier threat",
+  later: "S1 evidence comes from a threat raised after the run", none: "S1 raised no threat",
+  unknown: "S1 threat status could not be confirmed"};
+const s1ThreatState = s1 => s1 ? s1.threat?.status || "unknown" : "not_collected";
+const s1ThreatText = s1 => S1_THREAT[s1ThreatState(s1)] || "S1 was not collected";
+const s1Threats = s1 => s1?.threat?.threats || [];
+const threatText = t => [t.name || "Unnamed threat", t.classification || "classification not saved",
+  "confidence " + (t.confidence || "not saved"), "raised " + (fmtTime(t.created_at) || "at an unknown time")].join(" · ");
+const runOf = r => DATA.runs.find(run => run.run_id === r.run_id);
+/* one step's S1 reason; a run without a threat says so instead of only "not assessable" */
+const s1Reason = r => r.s1_assessment === "not_assessable" && s1ThreatState(runOf(r)?.s1) === "none"
+  ? "S1 raised no threat in this run, so it has no records to check this step against."
+  : S1_TEXT[r.s1_assessment] || "Review the saved S1 evidence.";
 const ADVICE = {
   detected_unlabelled: r => `An alert fired, but its ATT&CK tag is ${r.alert_mitre_ids || "empty"} rather than ${r.technique_id}. Review the rule's tag.`,
   telemetry_only: () => "Wazuh logged matching activity. No matching alert was found in this collection.",
@@ -888,6 +960,21 @@ function renderKpis(rows){
     ["Not assessable", String(s1("not_assessable")), `/ ${n}`, "Outside known threat stories"],
   ]);
 }
+/* one line per answer, with the run count when several runs are in view */
+function renderS1Threats(rows){
+  const box = $("s1Threats"), runs = [...new Set(rows.map(r => r.run_id))].map(id => DATA.runs.find(r => r.run_id === id));
+  box.replaceChildren();
+  const groups = new Map();
+  [...Object.keys(S1_THREAT), "not_collected"].forEach(k => groups.set(k, runs.filter(run => s1ThreatState(run.s1) === k)));
+  groups.forEach((list, state) => {
+    if (!list.length) return;
+    const line = el("div", "threat");
+    line.append(icon(state === "new" ? "ok" : "wait"), el("span", "strong", s1ThreatText(list[0].s1)));
+    if (runs.length > 1) line.append(el("span", "muted", plural(list.length, "run")));
+    else s1Threats(list[0].s1).forEach(t => line.append(el("span", "muted", threatText(t))));
+    box.append(line);
+  });
+}
 function kpiRow(id, tiles){
   const w = $(id); w.replaceChildren();
   tiles.forEach(([label, big, of, sub]) => {
@@ -957,10 +1044,11 @@ function details(r){
   const box = el("div"), facts = el("dl", "facts");
   [["Tactic", tacticName(r.tactic_norm)], ["Execution", r.execution], ["Caldera status", r.caldera_status],
    ["Alert tag comparison", tagText(r)], ["Rule levels", r.rule_levels], ["Response evidence", r.response === "executed" ? "Response-related alert; action not verified" : "No verified action recorded"],
-   ["Wazuh detail", LABELS[r.outcome] || r.outcome], ["S1 evidence", S1_TEXT[r.s1_assessment] || r.s1_assessment],
+   ["Wazuh detail", LABELS[r.outcome] || r.outcome], ["S1 evidence", s1Reason(r)],
    ["S1 linked indicators", (r.s1_specific_indicators || []).join(", ")],
    ["S1 generic indicators", (r.s1_generic_indicators || []).join(", ")],
-   ["S1 threat IDs", (r.s1_threat_ids || []).join(", ")],
+   ["S1 threat", (r.s1_threat_ids || []).map(id => { const t = s1Threats(runOf(r)?.s1).find(x => x.id === id);
+     return (t ? threatText(t) + " · " : "") + "ID " + id; }).join("; ")],
    ["S1 event IDs", (r.s1_evidence_event_ids || []).join(", ")],
    ["Operation", r.operation_name], ["Run", r.run_id]]
     .forEach(([k, v]) => { if (v == null || v === "") return; facts.append(el("dt", null, k), el("dd", null, String(v))); });
@@ -1026,7 +1114,7 @@ function renderS1Gaps(rows){
   missing.forEach(r => {
     const d = el("div", "item"), top = el("div", "itop");
     top.append(commonChip(r.s1_outcome), el("span", "strong", r.technique_id || "?"), el("span", "muted", r.ability_name || ""));
-    d.append(top, el("p", "itext", S1_TEXT[r.s1_assessment] || "Review the S1 evidence for this step.")); g.append(d);
+    d.append(top, el("p", "itext", s1Reason(r))); g.append(d);
   });
 }
 function renderGaps(rows){
@@ -1062,6 +1150,7 @@ function renderHealth(){
       ? `${missing} step${missing === 1 ? "" : "s"} had no matching evidence; review the scored outcomes.`
       : `${missing} step${missing === 1 ? "" : "s"} without matching evidence remain not assessable.`));
     d.append(el("p", "itext", s1Collection(r.s1)));
+    s1Threats(r.s1).forEach(t => d.append(el("p", "itext", "S1 threat: " + threatText(t))));
     const technical = el("details", "health-details");
     technical.append(el("summary", null, "Collection timing and checks"));
     [["Window", `${at(r.window_start)} to ${at(r.window_end)}`], ["Latest alert event", at(r.agent_watermark)], ["Latest archive event", at(r.archive_watermark)],
@@ -1077,16 +1166,15 @@ function renderHealth(){
     h.append(d);
   });
 }
-/* one line per run on what SentinelOne collection saved; counts only, no event content */
+/* one line per run: whether S1 had a threat, then what its collection saved; no event content */
 function s1Collection(s1){
   if (!s1) return "SentinelOne: not collected for this run.";
-  const words = v => String(v).replaceAll("_", " "), parts = [];
+  const words = v => String(v).replaceAll("_", " "), parts = [s1ThreatText(s1)];
   if (s1.s1_explore_collection_status && s1.s1_explore_collection_status !== "success") parts.push("collection " + words(s1.s1_explore_collection_status));
   if (s1.s1_explore_coverage_status) parts.push(words(s1.s1_explore_coverage_status));
   if (s1.explore_event_count != null) parts.push(plural(Number(s1.explore_event_count), "Explore record"));
-  if (s1.new_threat_count != null) parts.push(plural(Number(s1.new_threat_count), "new threat"));
   if (s1.s1_agent_observation_at_collection) parts.push("agent " + words(s1.s1_agent_observation_at_collection) + " at collection");
-  return "SentinelOne: " + (parts.join(" · ") || "collected") + ".";
+  return "SentinelOne: " + parts.join(" · ") + ".";
 }
 function fill(id, label, values, show){
   const s = $(id); s.replaceChildren(el("option", null, label)); s.firstChild.value = "";
@@ -1134,7 +1222,7 @@ function render(){
   $("cleanupStatus").replaceChildren(cleanupContent(DATA.runs.find(r => r.run_id === state.run) ||
     (DATA.runs.length === 1 ? DATA.runs[0] : null)));
   const rows = filtered();
-  renderKpis(rows); renderSplit(rows); renderMatrix(rows); renderTable(rows); renderGaps(rows); renderS1Gaps(rows); renderHealth();
+  renderKpis(rows); renderS1Threats(rows); renderSplit(rows); renderMatrix(rows); renderTable(rows); renderGaps(rows); renderS1Gaps(rows); renderHealth();
 }
 
 /* exports, built from the filtered rows */
@@ -1165,11 +1253,11 @@ function navLayer(rows, control){
 }
 function download(name, text, type){ const u = URL.createObjectURL(new Blob([text], {type})); const a = el("a"); a.href = u; a.download = name; document.body.append(a); a.click(); a.remove(); URL.revokeObjectURL(u); }
 
-/* Build a standalone, printable document. Run data is inserted only as text nodes. */
+/* Build a standalone, printable document for both controls. Run data is inserted only as text nodes. */
 function runReport(run){
   const rows = DATA.rows.filter(r => r.run_id === run.run_id);
   const spec = DATA.scenarios.find(s => s.scenario === run.compare_scenario);
-  const doc = document.implementation.createHTMLDocument("Wazuh findings — " + run.run_id);
+  const doc = document.implementation.createHTMLDocument("Run findings: " + run.run_id);
   doc.documentElement.lang = "en";
   const meta = doc.createElement("meta"); meta.setAttribute("charset","utf-8"); doc.head.prepend(meta);
   const add = (parent, tag, value) => {
@@ -1181,18 +1269,25 @@ function runReport(run){
   const dl = add(body,"dl");
   for (const [key,value] of [
     ["Scenario objective (current catalogue)",spec?.evaluation_objective],
-    ["Control","Wazuh"],["Run",run.run_id],["Operation",run.operation_id],["Endpoint",run.hosts?.join(", ")],
+    ["Controls",run.s1 ? "Wazuh and SentinelOne" : "Wazuh (SentinelOne was not collected)"],["Run",run.run_id],["Operation",run.operation_id],["Endpoint",run.hosts?.join(", ")],
     ["Execution time (UTC)",run.execution_time],["Collection window (UTC)",[run.window_start,run.window_end].filter(Boolean).join(" to ")],
-    ["Archive collection",run.archive_collection_status],
-    ["Collection checks",compareIssues(run).join("; ") || "Saved checks passed; completeness is not guaranteed."]
+    ["Wazuh archive collection",run.archive_collection_status],
+    ["Wazuh collection checks",compareIssues(run).join("; ") || "Saved checks passed; completeness is not guaranteed."],
+    ["SentinelOne",s1Collection(run.s1).replace(/^SentinelOne: /, "")]
   ]){add(dl,"dt",key);add(dl,"dd",value || "Not recorded");}
   add(body,"h2","Findings");
-  add(body,"p",plural(rows.length,"scored step") + "; " + rows.filter(hasMatchedAlert).length +
+  add(body,"p","Wazuh: " + plural(rows.length,"scored step") + "; " + rows.filter(hasMatchedAlert).length +
     " with a matched alert; " + rows.filter(hasExactTag).length + " with an exact ATT&CK tag; " +
     rows.filter(r => r.outcome === "telemetry_only").length + " logged without a matched alert.");
+  if (run.s1){
+    const s1 = o => rows.filter(r => s1Collected(r) && r.s1_outcome === o).length;
+    add(body,"p","SentinelOne: " + s1ThreatText(run.s1) + "; " + plural(rows.filter(CONTROL.s1.detected).length,"step") +
+      " with a linked indicator; " + s1("telemetry_only") + " seen without a specific indicator; " +
+      s1("not_assessable") + " not assessable.");
+  }
   if (rows.length){
     const table = add(body,"table"), head = add(add(table,"thead"),"tr"), tbody = add(table,"tbody");
-    for (const title of ["Tested step","Execution","Wazuh evidence","Interpretation"]) add(head,"th",title).scope = "col";
+    for (const title of ["Tested step","Execution","Wazuh evidence","SentinelOne evidence","Interpretation"]) add(head,"th",title).scope = "col";
     for (const r of rows){
       const tr = add(tbody,"tr"), step = add(tr,"td",r.ability_name || "Unnamed step");
       add(step,"small",[r.technique_id,r.run_utc].filter(Boolean).join(" · "));
@@ -1203,13 +1298,33 @@ function runReport(run){
       else add(evidence,"div",evidenceKind(r));
       if (r.alert_mitre_ids) add(evidence,"small","Alert tags: " + String(r.alert_mitre_ids).replaceAll(";",", "));
       if (r.matched_archive_event_count != null) add(evidence,"small","Matched archive events: " + r.matched_archive_event_count);
-      add(tr,"td",finding(r));
+      const s1 = add(tr,"td"), meaning = add(tr,"td");
+      add(s1,"div",s1EvidenceKind(r));
+      const indicators = [...(r.s1_specific_indicators || []), ...(r.s1_generic_indicators || [])];
+      if (indicators.length) add(s1,"small","Indicators: " + indicators.join(", "));
+      if (r.s1_command_evidence === "matched") add(s1,"small","Process command matched");
+      if (r.s1_evidence_event_ids?.length) add(s1,"small","Matched S1 events: " + r.s1_evidence_event_ids.length);
+      add(meaning,"div","Wazuh: " + finding(r));
+      add(meaning,"div","SentinelOne: " + s1Reason(r));
     }
   } else add(body,"p","No scored steps were saved for this run.");
+  if (s1Threats(run.s1).length){
+    add(body,"h2","SentinelOne threats");
+    add(body,"p","A threat is not tied to one step, and one threat can cover several runs.");
+    const table = add(body,"table"), head = add(add(table,"thead"),"tr"), tbody = add(table,"tbody");
+    for (const title of ["Threat","Classification","Confidence","Raised (UTC)","Raised when","Events in this run"]) add(head,"th",title).scope = "col";
+    for (const t of s1Threats(run.s1)){
+      const tr = add(tbody,"tr"), name = add(tr,"td",t.name || "Unnamed threat");
+      add(name,"small","ID: " + t.id);
+      for (const value of [t.classification,t.confidence,t.created_at]) add(tr,"td",value || "Not saved");
+      add(tr,"td",{new:"During this run",earlier:"Before this run",later:"After this run"}[t.timing] || "Unknown");
+      add(tr,"td",t.event_count);
+    }
+  }
   add(body,"h2","Cleanup (unscored)");
   body.append(doc.importNode(cleanupContent(run),true));
   add(body,"h2","Limitations");
-  add(body,"p","An alert or matching ATT&CK tag alone does not confirm the behaviour tested. No match means no matching evidence was found in the collected records. This report does not establish prevention or a completed response.");
+  add(body,"p","An alert or matching ATT&CK tag alone does not confirm the behaviour tested. No match means no matching evidence was found in the collected records. SentinelOne records cover known threat stories only, so a step without an S1 match is not a miss. This report does not establish prevention or a completed response.");
   return "<!doctype html>" + doc.documentElement.outerHTML;
 }
 
@@ -1448,7 +1563,7 @@ function compareS1Cell(group){
     const indicators = [...(row.s1_specific_indicators || []), ...(row.s1_generic_indicators || [])];
     if (indicators.length) cell.append(el("span", "small", "Indicators: " + indicators.join(", ")));
     if (row.s1_command_evidence === "matched") cell.append(el("span", "small", "Process command matched"));
-    cell.append(el("span", "small", S1_TEXT[row.s1_assessment] || "Review the saved S1 evidence."));
+    cell.append(el("span", "small", s1Reason(row)));
   }
   return cell;
 }

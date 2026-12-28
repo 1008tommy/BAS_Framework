@@ -363,6 +363,23 @@ class S1CollectionTests(unittest.TestCase):
         self.assertEqual(agent["agents"][0]["isActive"], True)
         self.assertIn("not agent state throughout", agent["limitations"][0])
 
+    def test_older_threat_keeps_its_classification_and_confidence(self):
+        threat = {"id": "77", "agentRealtimeInfo": {"agentComputerName": "NASHUA"},
+                  "threatInfo": {"createdAt": "2026-12-12T09:00:00Z", "threatName": "agent.exe",
+                                 "classification": "Malware", "confidenceLevel": "malicious"}}
+
+        def pages(base, token, params, path="/web/api/v2.1/threats"):
+            old_threat = path == "/web/api/v2.1/threats" and "createdAt__gte" not in params
+            return iter([[threat] if old_threat else []])
+
+        with patch.object(collect_s1, "get_pages", side_effect=pages):
+            collect_s1.collect_window(self.folder, "https://s1.test", "fake-token",
+                                      "NASHUA", self.start, self.end, operation_id="operation-3")
+        self.assertEqual(json.loads((self.folder / "s1-threats.json").read_text())["threat_count"], 0)
+        saved = json.loads((self.folder / "s1-threat-events.json").read_text())["threats_scanned"][0]
+        self.assertEqual((saved["id"], saved["name"], saved["classification"], saved["confidence"]),
+                         ("77", "agent.exe", "Malware", "malicious"))
+
     def test_agent_api_error_does_not_discard_threat_export(self):
         def pages(base, token, params, path="/web/api/v2.1/threats"):
             if path == "/web/api/v2.1/agents":

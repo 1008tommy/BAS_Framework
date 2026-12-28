@@ -278,8 +278,12 @@ def collect_window(run_dir, base, token, host, start, end, operation_id=None,
             if not threat_id or threat_id in seen_host_threats:
                 continue
             seen_host_threats.add(threat_id)
-            summary = {"id": threat_id, "created_at": threat.get("threatInfo", {}).get("createdAt"),
-                       "name": threat.get("threatInfo", {}).get("threatName"),
+            info = threat.get("threatInfo", {})
+            summary = {"id": threat_id, "created_at": info.get("createdAt"),
+                       "name": info.get("threatName"),
+                       # Kept for older threats too: s1-threats.json only holds the new ones.
+                       "classification": info.get("classification"),
+                       "confidence": info.get("confidenceLevel"),
                        "in_window_event_count": 0}
             related_threats.append(summary)
             path = f"/web/api/v2.1/threats/{quote(threat_id, safe='')}/explore/events"
