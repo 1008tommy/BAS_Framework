@@ -1,6 +1,6 @@
 # CALDERA shellcode support
 
-CALDERA's Sandcat agent supports a `shellcode` extension with a Windows `shellcode_amd64` executor. This project tested that executor but does not include a shellcode ability, adversary, or dashboard scenario. The packaged detection comparison focuses on the five small labs and four APT29 stages.
+CALDERA's Sandcat agent supports a `shellcode` extension with a Windows `shellcode_amd64` executor. This project tested that executor but does not include a shellcode ability, adversary, or dashboard scenario. The packaged detection comparison focuses on the six small labs and four APT29 stages.
 
 ## Reproduce the basic executor test
 

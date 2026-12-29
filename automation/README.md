@@ -56,6 +56,8 @@ Open `http://127.0.0.1:8787` on the **same PC**. The server uses `config.json`; 
 5. Open **Compare runs** to choose a scenario, then a baseline and later **different CALDERA execution**. This compares the same scenario at two times; recollecting one operation is not a second execution.
 6. Open **Control reports** to inspect the saved Wazuh/S1 source files and export a filtered file list.
 
+To add a CALDERA adversary export, use **Run a scenario → Add a scenario** in the live dashboard. Choose or drop its `.yaml`/`.yml` file, review the commands and warnings in the preview, then click **Add scenario**. The dashboard reuses definitions already on CALDERA, creates missing definitions, and saves the new card in `automation/local/scenarios/` on this PC (ignored by Git). Required payload files must already be on CALDERA. The card uses the `basic` fact source by default; edit its `source_name` if the scenario needs a different source before launching it.
+
 To view saved runs without launching, run `python .\bas.py build-dashboard` and open `dashboard/index.html`. This offline page has **Show command** instead of **Launch**. Rebuild it after new runs to refresh its data; the live dashboard refreshes after collection.
 
 ## Read the saved results

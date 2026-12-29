@@ -57,7 +57,7 @@ After it reports "All scenario checks passed", stop CALDERA, apply the install, 
 3. Check for eight OK entries and five MATCH entries. The two Sandcat agents and lab PFX are checked for presence only.
 4. Record whether an endpoint operation was run. File checks do not confirm ability execution.
 
-On the laptop test server, installation and payload checks passed: eight OK and five MATCH. A full APT29 operation has not been run there.
+The laptop port check was done before LOLBAS was added: the then-current nine profiles installed, and the APT29 payload check reported eight OK and five MATCH. LOLBAS was verified separately as a scenario. That recorded check does not establish installation of the later ten-profile port or a full APT29 run on the laptop test server.
 
 ### Create the transfer package
 
